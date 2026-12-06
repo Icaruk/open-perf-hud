@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,7 @@ import (
 
 // Overlay config (config.json next to the exe).
 type Config struct {
-	Corner      int     `json:"corner"`      // 0=top-left 1=top-right 2=bottom-left 3=bottom-right
+	Corner      int     `json:"corner"`      // position ID, indexed by hudPositions
 	Margin      string  `json:"margin"`      // none|xs|sm|md|lg
 	Opacity     uint8   `json:"opacity"`     // 0-255
 	FontSize    string  `json:"fontSize"`    // xs|sm|md|lg
@@ -101,9 +102,11 @@ func snapBg(bg int) int {
 	return min(max(bg, 0), 100)
 }
 
-// offset: per-edge px offset, 0 = none, 0-9999 (clamped in normalize).
+// offset is a non-negative pixel distance in the Win32 coordinate range.
 // Unmarshals the current numeric format and the old string one ("none", "16").
 type offset int
+
+const maxOffset = math.MaxInt32
 
 func (o *offset) UnmarshalJSON(b []byte) error {
 	var n int
@@ -120,11 +123,6 @@ func (o *offset) UnmarshalJSON(b []byte) error {
 	}
 	*o = 0 // "none", empty or garbage
 	return nil
-}
-
-// clampOffset keeps a hand-edited offset inside 0-9999.
-func clampOffset(o offset) offset {
-	return offset(min(max(int(o), 0), 9999))
 }
 
 // Text grayscale; Grey/Grey-dark 1 are Steam's (9e9e9e/8a8a8a).
@@ -175,8 +173,7 @@ func (c *Config) normalize() {
 	if c.RefreshMs < 100 {
 		c.RefreshMs = defaultCfg.RefreshMs
 	}
-	// out-of-range corner would panic in the settings dialog (cornerNames[Corner])
-	if c.Corner < 0 || c.Corner > 3 {
+	if c.Corner < 0 || c.Corner >= len(hudPositions) {
 		c.Corner = defaultCfg.Corner
 	}
 	c.BgOpacity = snapBg(c.BgOpacity)
@@ -195,7 +192,7 @@ func (c *Config) normalize() {
 		c.BgOpacity = 0 // sampleGray needs the real background visible
 	}
 	for _, f := range []*offset{&c.OffLeft, &c.OffRight, &c.OffTop, &c.OffBottom} {
-		*f = clampOffset(*f)
+		*f = min(max(*f, 0), maxOffset)
 	}
 }
 

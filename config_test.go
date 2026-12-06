@@ -24,7 +24,7 @@ func TestOffsetUnmarshal(t *testing.T) {
 			t.Errorf("Unmarshal(%s) = %d, %v; want %d", c.json, o, err, c.want)
 		}
 	}
-	// full Config wiring; clamping to 9999 is normalize's job, not the unmarshal's
+	// Full Config wiring includes custom offsets above the old limit.
 	var cfg Config
 	err := json.Unmarshal([]byte(`{"offsetLeft":"36","offsetRight":"none","offsetTop":7,"offsetBottom":"12000"}`), &cfg)
 	if err != nil || cfg.OffLeft != 36 || cfg.OffRight != 0 || cfg.OffTop != 7 || cfg.OffBottom != 12000 {
@@ -55,12 +55,21 @@ func TestNormalize(t *testing.T) {
 	cfg.BgOpacity = 33
 	cfg.OffLeft = -5
 	cfg.OffBottom = 12000
+	cfg.Corner = 8
 	cfg.normalize()
 	if cfg.BgOpacity != 35 {
 		t.Errorf("bgOpacity = %d, want 35", cfg.BgOpacity)
 	}
-	if cfg.OffLeft != 0 || cfg.OffBottom != 9999 {
-		t.Errorf("offsets = %d/%d, want 0/9999", cfg.OffLeft, cfg.OffBottom)
+	if cfg.OffLeft != 0 || cfg.OffBottom != 12000 {
+		t.Errorf("offsets = %d/%d, want 0/12000", cfg.OffLeft, cfg.OffBottom)
+	}
+	if cfg.Corner != 8 {
+		t.Errorf("position = %d, want 8", cfg.Corner)
+	}
+	cfg.Corner = len(hudPositions)
+	cfg.normalize()
+	if cfg.Corner != defaultCfg.Corner {
+		t.Errorf("invalid position normalized to %d, want %d", cfg.Corner, defaultCfg.Corner)
 	}
 
 	cfg = defaultCfg
@@ -69,6 +78,26 @@ func TestNormalize(t *testing.T) {
 	cfg.normalize()
 	if cfg.BgOpacity != 0 {
 		t.Errorf("Dynamic bgOpacity = %d, want 0", cfg.BgOpacity)
+	}
+}
+
+func TestParseOffset(t *testing.T) {
+	for _, tt := range []struct {
+		text string
+		want offset
+		ok   bool
+	}{
+		{"", 0, true},
+		{"12345", 12345, true},
+		{"2147483647", maxOffset, true},
+		{"2147483648", 0, false},
+		{"-1", 0, false},
+		{"abc", 0, false},
+	} {
+		got, ok := parseOffset(tt.text)
+		if ok != tt.ok || (ok && got != tt.want) {
+			t.Errorf("parseOffset(%q) = %d, %v; want %d, %v", tt.text, got, ok, tt.want, tt.ok)
+		}
 	}
 }
 

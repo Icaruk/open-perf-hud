@@ -33,6 +33,7 @@ const (
 	bsGroupbox      = 0x0007
 	bsAutocheckbox  = 0x0003
 	bsPushbutton    = 0x0000
+	esAutoHscroll   = 0x0080
 	esNumber        = 0x2000
 
 	wmSetfont    = 0x0030
@@ -62,13 +63,12 @@ const (
 	idxTextColor = 2
 	idxOutline   = 3
 	idxBg        = 4
-
-	maxOff = 9999
 )
 
 var (
 	procSendMessageW     = moduser32.NewProc("SendMessageW")
 	procEnableWindow     = moduser32.NewProc("EnableWindow")
+	procGetWindowTextLen = moduser32.NewProc("GetWindowTextLengthW")
 	procGetWindowTextW   = moduser32.NewProc("GetWindowTextW")
 	procSetWindowTextW   = moduser32.NewProc("SetWindowTextW")
 	procAdjustWindowRect = moduser32.NewProc("AdjustWindowRect")
@@ -92,8 +92,16 @@ func curStr(opts []string, get func(*Config) string) func(*Config) int {
 
 var orientationNames = []string{orientations[0].name, orientations[1].name}
 
+var positionNames = func() []string {
+	names := make([]string, len(hudPositions))
+	for i, p := range hudPositions {
+		names[i] = p.name
+	}
+	return names
+}()
+
 var comboDefs = []comboDef{
-	{"Position", cornerNames[:], func(c *Config) int { return c.Corner },
+	{"Position", positionNames, func(c *Config) int { return c.Corner },
 		func(o *overlay, i int) { o.cfg.Corner = i }},
 	{"Text size", fontSizes, curStr(fontSizes, func(c *Config) string { return c.FontSize }),
 		func(o *overlay, i int) { o.cfg.FontSize = fontSizes[i]; o.makeFont() }},
@@ -120,12 +128,14 @@ func offPtrs(c *Config) [4]*offset {
 }
 
 type settingsDlg struct {
-	ov     *overlay
-	hwnd   uintptr
-	font   uintptr
-	combos []uintptr // len(comboDefs)
-	edits  []uintptr // len(offLabels)
-	checks []uintptr // len(metricLabels)
+	ov           *overlay
+	hwnd         uintptr
+	font         uintptr
+	combos       []uintptr // len(comboDefs)
+	edits        []uintptr // len(offLabels)
+	checks       []uintptr // len(metricLabels)
+	warning      uintptr
+	warningShown bool
 }
 
 var (
@@ -178,6 +188,7 @@ func openSettings(ov *overlay) {
 	d.font = d.makeFont()
 	settingsInst = d
 	d.buildControls()
+	ov.position()
 	procShowWindow.Call(hwnd, swShow)
 	procSetForegroundWindow.Call(hwnd)
 }
@@ -232,13 +243,19 @@ func (d *settingsDlg) command(wParam uintptr) {
 		ov.cfgChanged()
 	case code == enChange && id >= idOff && id < idOff+uintptr(len(offLabels)):
 		i := int(id - idOff)
-		*offPtrs(&ov.cfg)[i] = offset(clampOff(winText(d.edits[i])))
-		ov.cfgChanged()
+		if d.edits[i] == 0 {
+			return // the edit control is still being created
+		}
+		value := offPtrs(&ov.cfg)[i]
+		if n, ok := parseOffset(winText(d.edits[i])); ok && n != *value {
+			*value = n
+			ov.cfgChanged()
+		}
 	case code == enKillfocus && id >= idOff && id < idOff+uintptr(len(offLabels)):
-		// EN_CHANGE already clamped the value; rewrite the text itself once
-		// editing ends.
-		if n := atoiOr0(winText(d.edits[id-idOff])); n > maxOff {
-			setWinText(d.edits[id-idOff], strconv.Itoa(maxOff))
+		i := int(id - idOff)
+		value := strconv.Itoa(int(*offPtrs(&ov.cfg)[i]))
+		if winText(d.edits[i]) != value {
+			setWinText(d.edits[i], value)
 		}
 	case code == bnClicked && id >= idCheck && id < idCheck+uintptr(len(metricLabels)):
 		i := int(id - idCheck)
@@ -248,6 +265,18 @@ func (d *settingsDlg) command(wParam uintptr) {
 	case code == bnClicked && id == idClose:
 		procDestroyWindow.Call(d.hwnd)
 	}
+}
+
+func (d *settingsDlg) syncPositionWarning() {
+	if d.warning == 0 || d.warningShown == d.ov.offScreen {
+		return
+	}
+	d.warningShown = d.ov.offScreen
+	text := ""
+	if d.warningShown {
+		text = "Warning: the HUD extends beyond the current monitor."
+	}
+	setWinText(d.warning, text)
 }
 
 // syncBg: with Dynamic the background is forced to 0 (sampleGray needs the
@@ -301,14 +330,15 @@ func (d *settingsDlg) buildControls() {
 	d.syncBg()
 	d.syncOutline()
 
-	group("Offsets (px)", 400, 68)
+	group("Offsets (px)", 400, 73)
 	ptrs := offPtrs(&d.ov.cfg)
 	for i := range offLabels {
-		x := int32(18 + i*94)
-		d.ctl("STATIC", offLabels[i], 0, x, 432, 48, 20, 0)
-		d.edits[i] = d.ctl("EDIT", "", wsBorder|wsTabStop|esNumber, x+48, 428, 44, 26, int32(idOff+i))
-		setWinText(d.edits[i], strconv.Itoa(int(*ptrs[i])))
+		x := int32(18 + i*96)
+		d.ctl("STATIC", offLabels[i], 0, x, 416, 86, 16, 0)
+		value := strconv.Itoa(int(*ptrs[i]))
+		d.edits[i] = d.ctl("EDIT", value, wsBorder|wsTabStop|esNumber|esAutoHscroll, x, 432, 86, 22, int32(idOff+i))
 	}
+	d.warning = d.ctl("STATIC", "", 0, 18, 455, 384, 16, 0)
 
 	group("Metrics", 476, 144)
 	mptrs := d.ov.cfg.metricPtrs()
@@ -349,20 +379,18 @@ func (d *settingsDlg) ctl(class, text string, style uintptr, x, y, w, h, id int3
 	return hwnd
 }
 
-// clampOff: text → 0-9999 (empty or garbage → 0).
-func clampOff(s string) int {
-	n, _ := strconv.Atoi(s)
-	return min(max(n, 0), maxOff)
-}
-
-func atoiOr0(s string) int {
-	n, _ := strconv.Atoi(s)
-	return n
+func parseOffset(s string) (offset, bool) {
+	if s == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseUint(s, 10, 31)
+	return offset(n), err == nil
 }
 
 // winText: current text of a control.
 func winText(hwnd uintptr) string {
-	var buf [16]uint16
+	length, _, _ := procGetWindowTextLen.Call(hwnd)
+	buf := make([]uint16, length+1)
 	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	return windows.UTF16ToString(buf[:n])
 }

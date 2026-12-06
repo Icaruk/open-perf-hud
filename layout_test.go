@@ -291,3 +291,45 @@ func TestColorGray(t *testing.T) {
 		}
 	}
 }
+
+func TestHUDAnchors(t *testing.T) {
+	screen := rect{Left: -1440, Top: -900}
+	work := rect{Left: -1416, Top: -876, Bottom: -40}
+	for i, want := range [...]struct{ x, y int64 }{
+		{-1412, -872}, {-244, -872}, {-1412, -124}, {-244, -124},
+		{-840, -872}, {-1412, -490}, {-840, -490}, {-244, -490}, {-840, -124},
+	} {
+		cfg := Config{Corner: i, Margin: "xs"}
+		x, y, outside := hudPosition(work, screen, 240, 80, cfg)
+		if x != want.x || y != want.y || outside {
+			t.Errorf("%s = (%d, %d), outside %v; want (%d, %d) inside", hudPositions[i].name, x, y, outside, want.x, want.y)
+		}
+	}
+}
+
+func TestHUDBounds(t *testing.T) {
+	screen := rect{Left: -1440, Top: -900}
+	work := rect{Left: -1416, Top: -876, Bottom: -40}
+	for _, tt := range []struct {
+		name    string
+		cfg     Config
+		width   int32
+		x, y    int64
+		outside bool
+	}{
+		{"flush with top and left edges", Config{OffRight: 25, OffLeft: 1, OffBottom: 27, OffTop: 3}, 240, -1440, -900, false},
+		{"one pixel beyond left edge", Config{OffRight: 25}, 240, -1441, -876, true},
+		{"fully outside", Config{OffRight: 12000}, 240, -13416, -876, true},
+		{"fits within taskbar area", Config{Corner: 3, OffTop: 40}, 240, -240, -80, false},
+		{"one pixel beyond bottom edge", Config{Corner: 3, OffTop: 41}, 240, -240, -79, true},
+		{"wider than display", Config{Corner: 6}, 1600, -1520, -490, true},
+		{"extreme negative coordinate", Config{OffRight: maxOffset}, 240, -2147485063, -876, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			x, y, outside := hudPosition(work, screen, tt.width, 80, tt.cfg)
+			if x != tt.x || y != tt.y || outside != tt.outside {
+				t.Errorf("got (%d, %d), outside %v; want (%d, %d), outside %v", x, y, outside, tt.x, tt.y, tt.outside)
+			}
+		})
+	}
+}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"syscall"
@@ -233,6 +234,7 @@ type overlay struct {
 	visible   bool
 	w, h      int32
 	lineH     int32
+	offScreen bool
 
 	memDC  uintptr // memory DC where the 32bpp DIB is painted
 	memBmp uintptr
@@ -540,6 +542,66 @@ func (ov *overlay) textExtent(lines [][]seg) (int32, int32) {
 	return maxW, h
 }
 
+type axisAnchor uint8
+
+const (
+	start axisAnchor = iota
+	center
+	end
+)
+
+// Keep the first four IDs for config files from earlier versions.
+var hudPositions = [...]struct {
+	name string
+	x, y axisAnchor
+}{
+	{"Top-left", start, start},
+	{"Top-right", end, start},
+	{"Bottom-left", start, end},
+	{"Bottom-right", end, end},
+	{"Top-center", center, start},
+	{"Center-left", start, center},
+	{"Center", center, center},
+	{"Center-right", end, center},
+	{"Bottom-center", center, end},
+}
+
+func axisPosition(anchor axisAnchor, workStart, workEnd, screenStart, screenEnd, extent int32, margin int64) int64 {
+	switch anchor {
+	case start:
+		return int64(workStart) + margin
+	case end:
+		return int64(workEnd) - int64(extent) - margin
+	default:
+		return int64(screenStart) + (int64(screenEnd)-int64(screenStart)-int64(extent))/2
+	}
+}
+
+func hudPosition(work, screen rect, w, h int32, cfg Config) (x, y int64, offScreen bool) {
+	p := hudPositions[cfg.Corner]
+	m := int64(marginPx[cfg.Margin])
+	x = axisPosition(p.x, work.Left, work.Right, screen.Left, screen.Right, w, m) + int64(cfg.OffLeft) - int64(cfg.OffRight)
+	y = axisPosition(p.y, work.Top, work.Bottom, screen.Top, screen.Bottom, h, m) + int64(cfg.OffTop) - int64(cfg.OffBottom)
+	offScreen = x < int64(screen.Left) || x+int64(w) > int64(screen.Right) ||
+		y < int64(screen.Top) || y+int64(h) > int64(screen.Bottom)
+	return x, y, offScreen
+}
+
+func focusedMonitorBounds() (work, screen rect) {
+	fg := uintptr(windows.GetForegroundWindow())
+	mon, _, _ := procMonitorFromWindow.Call(fg, monitorDefaultToNearest)
+	if mon != 0 {
+		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+		if r1, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); r1 != 0 {
+			return mi.RcWork, mi.RcMonitor
+		}
+	}
+	cx, _, _ := procGetSystemMetrics.Call(0)
+	cy, _, _ := procGetSystemMetrics.Call(1)
+	screen = rect{Right: int32(cx), Bottom: int32(cy)}
+	return screen, screen
+}
+
 // position repositions/resizes on the focused process's monitor and repaints.
 func (ov *overlay) position() {
 	lines := ov.lines()
@@ -550,41 +612,17 @@ func (ov *overlay) position() {
 	w += 2 * im
 	h := lh + step*int32(len(lines)-1) + 2*im
 
-	fg := uintptr(windows.GetForegroundWindow())
-	mon, _, _ := procMonitorFromWindow.Call(fg, monitorDefaultToNearest)
-
-	var wa rect
-	if mon != 0 {
-		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
-		if r1, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); r1 != 0 {
-			wa = mi.RcWork
-		}
-	}
-	if wa == (rect{}) { // primary screen fallback
-		cx, _, _ := procGetSystemMetrics.Call(0)
-		cy, _, _ := procGetSystemMetrics.Call(1)
-		wa = rect{Right: int32(cx), Bottom: int32(cy)}
+	work, screen := focusedMonitorBounds()
+	x, y, offScreen := hudPosition(work, screen, w, h, ov.cfg)
+	ov.offScreen = offScreen
+	if d := settingsInst; d != nil && d.ov == ov {
+		d.syncPositionWarning()
 	}
 
-	m := int32(marginPx[ov.cfg.Margin])
-	var x, y int32
-	switch ov.cfg.Corner {
-	case 0:
-		x, y = wa.Left+m, wa.Top+m
-	case 1:
-		x, y = wa.Right-m-w, wa.Top+m
-	case 2:
-		x, y = wa.Left+m, wa.Bottom-m-h
-	default:
-		x, y = wa.Right-m-w, wa.Bottom-m-h
-	}
-	// Offsets: extra px from each edge (offLeft/offTop push inwards from
-	// left/top; offRight/offBottom from right/bottom).
-	x += int32(ov.cfg.OffLeft - ov.cfg.OffRight)
-	y += int32(ov.cfg.OffTop - ov.cfg.OffBottom)
-
-	// always: margin/corner change x,y without changing the size
-	ov.render(lines, x, y, w, h)
+	// Keep the Win32 rectangle representable even for extreme offsets.
+	x = min(max(x, math.MinInt32), math.MaxInt32-int64(w))
+	y = min(max(y, math.MinInt32), math.MaxInt32-int64(h))
+	ov.render(lines, int32(x), int32(y), w, h)
 	ov.w, ov.h = w, h
 }
 
@@ -854,8 +892,6 @@ func (ov *overlay) addTray() {
 	copy(nid.SzTip[:], syscall.StringToUTF16("Open Perf HUD"))
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 }
-
-var cornerNames = [4]string{"Top-left", "Top-right", "Bottom-left", "Bottom-right"}
 
 // loadAppIcon loads the exe's icon (resource ID 1, embedded via rsrc.syso).
 func loadAppIcon() uintptr {
