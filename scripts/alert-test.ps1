@@ -34,10 +34,35 @@ $desktops = @(
 )
 
 function AlertRed([int]$gray) {
-    # idéntico a alertRed() en overlay.go (Truncate, clamp 0-150)
-    $x = [int][Math]::Truncate(($gray - 54.2) / 0.7874)
-    if ($x -lt 0) { $x = 0 } elseif ($x -gt 150) { $x = 150 }
-    ,@(255, $x, $x)
+    # idéntico a alertRed() en overlay.go: match de LUMINANCIA LINEAL al gris
+    # del texto (la luma gamma dejaba el rojo ~3x más brillante que el texto
+    # sobre blanco). Grises más oscuros que el rojo puro (Y 0.2126) → (r,0,0)
+    # con suelo 150; el resto (255,x,x) con clamp 150.
+    $y = SrgbLin $gray
+    if ($y -ge 0.2126) {
+        $x = LinSrgb (($y - 0.2126) / 0.7874)
+        if ($x -gt 150) { $x = 150 }
+        ,@(255, $x, $x)
+    } else {
+        $r = LinSrgb ($y / 0.2126)
+        if ($r -lt 150) { $r = 150 }
+        ,@($r, 0, 0)
+    }
+}
+
+function SrgbLin([int]$v) {
+    $c = $v / 255.0
+    if ($c -le 0.04045) { return $c / 12.92 }
+    [Math]::Pow(($c + 0.055) / 1.055, 2.4)
+}
+
+function LinSrgb([double]$y) {
+    if ($y -le 0.0031308) {
+        $c = 12.92 * $y
+    } else {
+        $c = 1.055 * [Math]::Pow($y, 1 / 2.4) - 0.055
+    }
+    [int][Math]::Min(255, [Math]::Max(0, [int]($c * 255 + 0.5)))
 }
 
 $cellW = 150; $cellH = 52; $labelW = 250; $headH = 28; $pad = 8

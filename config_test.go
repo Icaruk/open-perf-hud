@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -69,6 +70,48 @@ func TestNormalize(t *testing.T) {
 	cfg.normalize()
 	if cfg.BgOpacity != 0 {
 		t.Errorf("Dynamic bgOpacity = %d, want 0", cfg.BgOpacity)
+	}
+
+	// Monitor is clamped at 0 (Focused); exclusions are cleaned up and deduped.
+	cfg = defaultCfg
+	cfg.Monitor = -3
+	cfg.HideExclusions = []string{" Code.exe ", "code", ""}
+	cfg.normalize()
+	if cfg.Monitor != 0 {
+		t.Errorf("monitor = %d, want 0", cfg.Monitor)
+	}
+	if !slices.Equal(cfg.HideExclusions, []string{"Code"}) {
+		t.Errorf("hideExclusions = %q, want [Code]", cfg.HideExclusions)
+	}
+}
+
+// parseExclusions: "; "-separated names, trimmed, ".exe" stripped (any case),
+// deduped case-insensitively.
+func TestParseExclusions(t *testing.T) {
+	if got := parseExclusions(" Code.exe ; steam; ; CODE "); !slices.Equal(got, []string{"Code", "steam"}) {
+		t.Errorf("parseExclusions = %q, want [Code steam]", got)
+	}
+	if got := parseExclusions("  ; "); got != nil {
+		t.Errorf("parseExclusions(spaces) = %q, want nil", got)
+	}
+}
+
+// excludes: case-insensitive membership, like the process names it matches.
+func TestExcludes(t *testing.T) {
+	cfg := defaultCfg
+	cfg.HideExclusions = []string{"Code", "steam"}
+	for _, c := range []struct {
+		proc string
+		want bool
+	}{
+		{"Code", true},
+		{"code", true},
+		{"Steam", true},
+		{"vscode", false},
+	} {
+		if got := cfg.excludes(c.proc); got != c.want {
+			t.Errorf("excludes(%q) = %v, want %v", c.proc, got, c.want)
+		}
 	}
 }
 

@@ -40,7 +40,7 @@ One `.exe`, nothing else to install.
 3. Right-click the **tray icon** → **Settings…** to move it, resize the text, change colours, or pick which metrics you see.
 
 - The overlay is click-through and always on top: it never takes clicks from the game.
-- It follows the screen of the game window you have focused.
+- It follows the screen of the game window you have focused, or you can pin it to one monitor (Settings → Monitor).
 - Hotkey `CTRL+SHIFT+O` (configurable) hides and shows it.
 - Launching it again asks **Retry** (close the running one) or **Cancel** (keep it).
 - FPS is the frame rate of the app you have focused. On the desktop, or in apps that draw frames from a separate process (browsers), it shows `—`.
@@ -55,6 +55,7 @@ Everything is in the Settings window (tray icon → **Settings…**), and saved 
 |---|---|
 | Metrics | which values are shown (name, FPS, CPU, GPU, GPU temp, VRAM %, VRAM GB, RAM %, RAM GB) |
 | Position | which corner of the screen |
+| Monitor | which screen: `Focused` (follows the game window) or one fixed monitor — each option shows its number, resolution and whether it is the primary one; if that monitor is unplugged the overlay goes back to `Focused` |
 | Text size | `xs` · `sm` · `md` · `lg` |
 | Text color | `Dynamic` (light or dark text to fit whatever is behind) + 9 greys from White to Black (`Grey` and `Grey-dark 1` match Steam's overlay) |
 | Outline | contrast ring around the glyphs, `none` · `sm` · `md` · `lg` (1–3 px, black; light text colors only — dark colors skip it) |
@@ -64,6 +65,7 @@ Everything is in the Settings window (tray icon → **Settings…**), and saved 
 | Inner margin | padding inside the box |
 | Item spacing | gap between items, `none` packs them tight |
 | Offset left / right / top / bottom | extra pixels from each edge, 0–9999 |
+| Auto-hide | hide the overlay while nothing is drawing frames (desktop, browsers) and bring it back with the first frame; the Exclude processes list marks the apps the overlay never appears on with `[excluded]` |
 
 A value over its threshold (CPU/GPU 99 %, RAM/VRAM 95 %) turns red in any text color — the red is tinted to keep good contrast with the chosen color (and with the sampled background under `Dynamic`).
 
@@ -76,6 +78,7 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
 ```json
 {
   "corner": 1,
+  "monitor": 0,
   "margin": "none",
   "opacity": 180,
   "fontSize": "sm",
@@ -94,11 +97,14 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
     "vramPct": true, "vramGB": true, "ramPct": true, "ramGB": true
   },
   "refreshMs": 500,
-  "hotkey": "CTRL+SHIFT+O"
+  "hotkey": "CTRL+SHIFT+O",
+  "hideWhenIdle": false,
+  "hideExclusions": []
 }
 ```
 
 - `corner`: 0 top-left · 1 top-right · 2 bottom-left · 3 bottom-right.
+- `monitor`: `0` follows the focused window's monitor (as before); `1`–`N` pins the overlay to that monitor, numbered as in Settings → Monitor; if that monitor is unplugged it falls back to following the focused window.
 - `opacity`: 0–255 (text).
 - `bgOpacity`: 0–100 in steps of 5 (% of the black background; 0 = text only; forced to 0 with `Dynamic`).
 - `textColor`: `Dynamic|White|White-grey 1..3|Grey|Grey-dark 1..2|Grey-black|Black` — `Dynamic` samples the screen behind the overlay each refresh and picks White (255) on dark backgrounds or Grey-black (74) on light ones; the rest is a fixed grayscale (255/224/198/171/158/138/110/74/0), where `Grey` and `Grey-dark 1` are Steam's greys (9e9e9e/8a8a8a). Values over their threshold (CPU/GPU 99 %, RAM/VRAM 95 %) turn red in any color, tinted for contrast.
@@ -112,6 +118,8 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
 - `metrics`: one boolean per metric; VRAM and RAM merge `%` and GB when both are on (`VRAM 35% 8.8/9.8 GB`).
 - `refreshMs`: how often the overlay updates (500 = twice per second).
 - `hotkey`: any combination of `CTRL`/`SHIFT`/`ALT` and a key, e.g. `CTRL+SHIFT+O`; empty disables it.
+- `hideWhenIdle`: hides the overlay about 2 seconds after the focused app stops drawing frames (desktop, browsers) and brings it back with the first frame; it needs the FPS source, so without admin it stays visible.
+- `hideExclusions`: exe names (no `.exe`) the overlay never appears on while focused, e.g. `["code", "steam"]`, whether they draw frames or not; Settings lists your open apps with `[excluded]` on the selected ones (apps closed while excluded keep their entry).
 
 Command line (for scripting and bug reports):
 
@@ -137,6 +145,9 @@ Expected on the desktop and in browsers (they don't count as the focused app). I
 
 **Where is the CPU temperature?**  
 Windows doesn't expose it without a kernel driver, and this tool refuses to install one on purpose.
+
+**The overlay disappears on the desktop?**  
+That's Auto-hide in Settings: it hides while nothing is drawing frames and comes back with the first frame of a game or video. Turn it off to keep the overlay always visible.
 
 ## Known limitations
 

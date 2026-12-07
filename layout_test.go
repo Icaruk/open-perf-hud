@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -140,24 +142,30 @@ func TestApplyAlphaOutline(t *testing.T) {
 	}
 }
 
-// alertRed: pure red at the dark end, saturation clamp at the light end,
-// Rec.709 luminance matched to the gray in the middle zone, monotonic.
+// alertRed: floor at the dark end (Black text still gets a red), clamp at
+// the light end (no pink), linear-luminance match to the text gray in the
+// middle — a gamma-luma match read ~3× brighter on white, the reported
+// unreadable red.
 func TestAlertRed(t *testing.T) {
-	if r, g, b := alertRed(0); r != 255 || g != 0 || b != 0 {
-		t.Errorf("alertRed(0) = %d,%d,%d, want 255,0,0", r, g, b)
-	}
-	if _, g, _ := alertRed(255); g > 150 {
-		t.Errorf("alertRed(255): g = %d, want <= 150 (no fading to pink)", g)
-	}
-	_, g, _ := alertRed(0x9e) // Grey
-	L := 0.2126*255 + 0.7874*float64(g)
-	if L < 157 || L > 159 {
-		t.Errorf("alertRed(Grey) luminance = %.1f, want ~158", L)
-	}
-	_, g1, _ := alertRed(100)
-	_, g2, _ := alertRed(140)
-	if g1 >= g2 {
-		t.Errorf("alertRed not monotonic: %d >= %d", g1, g2)
+	for _, c := range []struct{ gray, r, g, b int }{
+		{0, 150, 0, 0}, {74, 154, 0, 0}, {110, 222, 0, 0}, {138, 255, 65, 65},
+		{158, 255, 113, 113}, {171, 255, 136, 136}, {198, 255, 150, 150},
+		{224, 255, 150, 150}, {255, 255, 150, 150},
+	} {
+		r, g, b := alertRed(c.gray)
+		if r != c.r || g != c.g || b != c.b {
+			t.Errorf("alertRed(%d) = %d,%d,%d, want %d,%d,%d", c.gray, r, g, b, c.r, c.g, c.b)
+		}
+		if r < 150 || g != b {
+			t.Errorf("alertRed(%d) = %d,%d,%d: not a red anymore", c.gray, r, g, b)
+		}
+		// brighter than its own text = the unreadable-on-white case
+		// (gray 0's floor is the exception: matching black would kill the hue)
+		if c.gray != 0 {
+			if y := 0.2126*srgbLin(r) + 0.7152*srgbLin(g) + 0.0722*srgbLin(b); y > srgbLin(c.gray)+0.02 {
+				t.Errorf("alertRed(%d) luminance %.3f > text %.3f", c.gray, y, srgbLin(c.gray))
+			}
+		}
 	}
 }
 
@@ -171,6 +179,78 @@ func alertOf(t *testing.T, lines [][]seg, title string) bool {
 	}
 	t.Fatalf("line %q not found", title)
 	return false
+}
+
+// monitorWork: 1-based pick of the monitor list (work area); 0 (Focused) and
+// a number past the end (unplugged) are "not a monitor".
+func TestMonitorWork(t *testing.T) {
+	mons := []monitorInfo{
+		{RcMonitor: rect{Right: 1920, Bottom: 1080}, RcWork: rect{Right: 1920, Bottom: 1040}},
+		{RcMonitor: rect{Left: -2560, Right: 0, Bottom: 1440}, RcWork: rect{Left: -2560, Right: 0, Bottom: 1400}},
+	}
+	if _, ok := monitorWork(mons, 0); ok {
+		t.Error("monitor 0 (Focused) is not a monitor")
+	}
+	if _, ok := monitorWork(mons, 3); ok {
+		t.Error("monitor 3 doesn't exist")
+	}
+	if m, ok := monitorWork(mons, 2); !ok || m != (rect{Left: -2560, Right: 0, Bottom: 1400}) {
+		t.Errorf("monitor 2 work = %+v ok=%v", m, ok)
+	}
+}
+
+// monitors: the live Win32 call — at least one screen, exactly one primary,
+// sane rectangles (verifies the plumbing before the on-screen check).
+func TestMonitors(t *testing.T) {
+	mons := monitors()
+	if len(mons) < 1 {
+		t.Fatal("no monitors enumerated")
+	}
+	primary := 0
+	for _, m := range mons {
+		if m.RcMonitor.Right <= m.RcMonitor.Left || m.RcMonitor.Bottom <= m.RcMonitor.Top {
+			t.Errorf("empty monitor rect: %+v", m.RcMonitor)
+		}
+		primary += int(m.DwFlags & 1)
+	}
+	if primary != 1 {
+		t.Errorf("primary flags = %d, want 1", primary)
+	}
+}
+
+// windowedApps: the live Win32 call — only apps with a visible window,
+// labeled "title — name"; background services never appear.
+func TestWindowedApps(t *testing.T) {
+	apps := windowedApps()
+	if len(apps) < 1 { // a console window is always open while testing
+		t.Fatal("no windowed apps listed")
+	}
+	for i, a := range apps {
+		t.Log(a.label) // visible with -v: what the dialog actually offers
+		if a.name == "" || !strings.Contains(a.label, ": ") {
+			t.Errorf("app %+v invalid", a)
+		}
+		if strings.HasPrefix(strings.ToLower(a.name), "open-perf-hud") || strings.HasPrefix(strings.ToLower(a.name), "oph-cli") {
+			t.Errorf("own app offered: %+v", a)
+		}
+		if i > 0 && apps[i-1].name > a.name {
+			t.Errorf("not sorted: %q > %q", apps[i-1].name, a.name)
+		}
+	}
+}
+
+// mergeExclusions: the list's selection wins over the previous set; a
+// previous entry for an app not offered (closed while excluded) survives;
+// deduped case-insensitively.
+func TestMergeExclusions(t *testing.T) {
+	got := mergeExclusions([]string{"Code"}, []string{"steam", "code"}, []string{"Code", "vivaldi"})
+	want := []string{"Code", "steam"}
+	if !slices.Equal(got, want) {
+		t.Errorf("mergeExclusions = %q, want %q", got, want)
+	}
+	if got := mergeExclusions(nil, []string{"steam"}, nil); !slices.Equal(got, []string{"steam"}) {
+		t.Errorf("closed-app exclusion lost: %q", got)
+	}
 }
 
 // Alert threshold per metric: CPU/GPU >=99, RAM/VRAM >=95% of the total; n/a
@@ -219,6 +299,8 @@ func TestStructLayoutC(t *testing.T) {
 	}{
 		{"notifyIconDataW", unsafe.Sizeof(notifyIconDataW{}), 976},
 		{"monitorInfo", unsafe.Sizeof(monitorInfo{}), 40},
+		{"measureItem", unsafe.Sizeof(measureItem{}), 32},
+		{"drawItem", unsafe.Sizeof(drawItem{}), 64},
 		{"msg", unsafe.Sizeof(msg{}), 48},
 		{"wndClassExW", unsafe.Sizeof(wndClassExW{}), 80},
 		{"paintStruct", unsafe.Sizeof(paintStruct{}), 72},

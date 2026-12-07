@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 	"unsafe"
 
@@ -121,6 +123,7 @@ var (
 	procRegisterHotKey      = moduser32.NewProc("RegisterHotKey")
 	procUnregisterHotKey    = moduser32.NewProc("UnregisterHotKey")
 	procGetCursorPos        = moduser32.NewProc("GetCursorPos")
+	procEnumDisplayMonitors = moduser32.NewProc("EnumDisplayMonitors")
 
 	procCreateMutexW = modkernel32.NewProc("CreateMutexW")
 )
@@ -243,6 +246,9 @@ type overlay struct {
 	smpBmp  uintptr
 	smpBits unsafe.Pointer
 	dynDark bool // current background is considered dark (Dynamic hysteresis)
+
+	autoHidden bool          // hideWhenIdle: suppressed while nothing draws
+	idle       time.Duration // time without frames (hysteresis)
 }
 
 func hInstance() uintptr {
@@ -330,6 +336,7 @@ func (ov *overlay) wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr)
 	switch message {
 	case wmTimer:
 		ov.snap = collectSnapshot(ov.tracker, ov.cpu, ov.gpu)
+		ov.autoHide()
 		ov.position()
 
 	case wmEraseBkgnd:
@@ -540,7 +547,36 @@ func (ov *overlay) textExtent(lines [][]seg) (int32, int32) {
 	return maxW, h
 }
 
-// position repositions/resizes on the focused process's monitor and repaints.
+// monitors: attached monitors in Windows' enumeration order (their number in
+// the Monitor option). EnumDisplayMonitors invokes the callback
+// synchronously on the calling thread; mons collects the results.
+// ponytail: monitors are saved by number — if the order ever shuffles
+// between sessions, save MONITORINFOEXW's szDevice instead.
+var mons []monitorInfo
+var monitorEnumProc = syscall.NewCallback(func(hmon, _, _, _ uintptr) uintptr {
+	mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+	if r1, _, _ := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); r1 != 0 {
+		mons = append(mons, mi)
+	}
+	return 1 // TRUE: keep enumerating
+})
+
+func monitors() []monitorInfo {
+	mons = nil
+	procEnumDisplayMonitors.Call(0, 0, monitorEnumProc, 0)
+	return mons
+}
+
+// monitorWork: work area of the n-th monitor (1-based); false if it doesn't
+// exist (unplugged) — the caller falls back to the focused window's monitor.
+func monitorWork(mons []monitorInfo, n int) (rect, bool) {
+	if n < 1 || n > len(mons) {
+		return rect{}, false
+	}
+	return mons[n-1].RcWork, true
+}
+
+// position repositions/resizes on the chosen monitor and repaints.
 func (ov *overlay) position() {
 	lines := ov.lines()
 	w, lh := ov.textExtent(lines)
@@ -550,14 +586,22 @@ func (ov *overlay) position() {
 	w += 2 * im
 	h := lh + step*int32(len(lines)-1) + 2*im
 
-	fg := uintptr(windows.GetForegroundWindow())
-	mon, _, _ := procMonitorFromWindow.Call(fg, monitorDefaultToNearest)
-
+	// Pinned monitor wins; a missing one (unplugged) falls through to the
+	// focused window's monitor, same as Monitor = 0 (Focused).
 	var wa rect
-	if mon != 0 {
-		mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
-		if r1, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); r1 != 0 {
-			wa = mi.RcWork
+	if ov.cfg.Monitor > 0 {
+		if m, ok := monitorWork(monitors(), ov.cfg.Monitor); ok {
+			wa = m
+		}
+	}
+	if wa == (rect{}) {
+		fg := uintptr(windows.GetForegroundWindow())
+		mon, _, _ := procMonitorFromWindow.Call(fg, monitorDefaultToNearest)
+		if mon != 0 {
+			mi := monitorInfo{CbSize: uint32(unsafe.Sizeof(monitorInfo{}))}
+			if r1, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); r1 != 0 {
+				wa = mi.RcWork
+			}
 		}
 	}
 	if wa == (rect{}) { // primary screen fallback
@@ -612,20 +656,40 @@ func (ov *overlay) ensureSurface(w, h int32) {
 // alertSpan: [x0,x1)×[y0,y1) region of the DIB painted in alert red.
 type alertSpan struct{ x0, x1, y0, y1 int32 }
 
-// alertRed: alert red with Rec.709 luminance matched to the text gray (same
-// contrast on the background). With the hue (255,x,x):
-// L = 0.2126·255 + (0.7152+0.0722)·x ⇒ x = (L−54.2)/0.7874. Above gray ~172
-// exact equality would require desaturating towards pink/white; the clamp at
-// 150 keeps the red hue (slightly darker than the lightest texts, never
-// unreadable).
+// alertRed: alert red that keeps the text gray's own contrast against the
+// background. The match is in LINEAR luminance: matching the gamma-coded
+// luma instead made the saturated red ~3× brighter than the gray text on
+// white (rgb(255,25,25) next to gray 74 = 4:1 vs the text's 9:1) —
+// unreadable. Grays lighter than pure red (luminance 0.2126) get
+// (255,x,x) as before, x clamped at 150 to keep the hue (a pure match
+// would fade to pink/white); darker ones get a darkened (r,0,0), floored
+// at 150 for the same reason (Black text would otherwise ask for a black
+// "red"). Dynamic included: it passes its current gray.
 func alertRed(gray int) (r, g, b int) {
-	x := int((float64(gray) - 54.2) / 0.7874)
-	if x < 0 {
-		x = 0
-	} else if x > 150 {
-		x = 150
+	y := srgbLin(gray)
+	if y >= 0.2126 { // pure red's own luminance: (255,x,x) can match from here up
+		x := min(linSrgb((y-0.2126)/0.7874), 150)
+		return 255, x, x
 	}
-	return 255, x, x
+	return max(linSrgb(y/0.2126), 150), 0, 0
+}
+
+// srgbLin/linSrgb: sRGB gamma decode/encode (component 0-255 ↔ linear
+// luminance 0-1) — the transform the luminance match above needs.
+func srgbLin(v int) float64 {
+	c := float64(v) / 255
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+func linSrgb(y float64) int {
+	c := 12.92 * y
+	if y > 0.0031308 {
+		c = 1.055*math.Pow(y, 1/2.4) - 0.055
+	}
+	return min(255, max(0, int(c*255+0.5)))
 }
 
 // applyAlpha: white text with alpha textA, tinted with the theme gray; inside
@@ -920,11 +984,48 @@ func (ov *overlay) cfgChanged() {
 
 func (ov *overlay) toggle() {
 	ov.visible = !ov.visible
-	if ov.visible {
+	ov.applyVisible()
+}
+
+// applyVisible: on screen only when the user wants it (visible) and
+// auto-hide isn't suppressing it.
+func (ov *overlay) applyVisible() {
+	if ov.visible && !ov.autoHidden {
 		procShowWindow.Call(ov.hwnd, swShowNoActivate)
 	} else {
 		procShowWindow.Call(ov.hwnd, swHide)
 	}
+}
+
+// autoHide: with hideWhenIdle, suppress the overlay while the focused app
+// draws no frames (desktop, browsers) and bring it back with the first one;
+// excluded processes (hideExclusions) never show it at all, checkbox or
+// not. Without an FPS source (ETW refused) it never hides — a permanently
+// hidden overlay reads as a broken app — and while the Settings dialog
+// itself has the focus it stays visible (it is the live preview; merely
+// open in the background is not enough, or the option looks like it does
+// nothing). visible (the manual toggle) is not touched.
+// ponytail: fixed 2 s hysteresis; make it configurable if games with long
+// load screens flicker it.
+const idleHideAfter = 2 * time.Second
+
+func (ov *overlay) autoHide() {
+	switch {
+	case ov.cfg.excludes(ov.snap.ProcName):
+		ov.autoHidden = true // excluded: the overlay never shows on that process
+	case !ov.cfg.HideWhenIdle || ov.tracker == nil:
+		ov.idle, ov.autoHidden = 0, false
+	case settingsInst != nil && uintptr(windows.GetForegroundWindow()) == settingsInst.hwnd:
+		ov.idle, ov.autoHidden = 0, false
+	case ov.snap.ProcName != "" && ov.snap.FPS > 0:
+		ov.idle, ov.autoHidden = 0, false
+	default:
+		ov.idle += time.Duration(ov.cfg.RefreshMs) * time.Millisecond
+		if ov.idle >= idleHideAfter {
+			ov.autoHidden = true
+		}
+	}
+	ov.applyVisible()
 }
 
 // parseHotkey: "CTRL+SHIFT+O" → mods, vk.

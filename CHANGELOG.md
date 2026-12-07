@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.0] - 2026-12-07
+
+### Added
+
+- Add a Monitor option in Settings: keep following the screen of the game window (Focused) or pin the overlay to one of your monitors; if that monitor is unplugged, the overlay goes back to following the game window
+- Add automatic hiding while nothing is drawing frames (desktop, browsers); the overlay comes back with the first frame, and a list of processes can keep it hidden for good on the apps you pick
+
+### Fixed
+
+- Fix the alert red being hard to read on white or light backgrounds: it now keeps the same contrast as the text color itself (a dark red there instead of a bright one)
+
 ## [1.4.1] - 2026-10-25
 
 ### Fixed
@@ -61,6 +72,7 @@ _First release: single 4 MB exe, no installer, no dependencies. Windows 10/11 x6
 - Add an always-on-top, click-through overlay with per-pixel alpha showing FPS of the focused app (from ETW present events, no injected DLL), CPU %, RAM, GPU %, VRAM and GPU temperature
 - Add tray menu, `CTRL+SHIFT+O` hotkey, single instance, and settings saved to `config.json` next to the exe
 
+[1.5.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.5.0
 [1.4.1]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.4.1
 [1.4.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.4.0
 [1.3.1]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.3.1

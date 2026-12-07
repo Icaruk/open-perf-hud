@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const version = "1.4.1"
+const version = "1.5.0"
 
 func usage() {
 	fmt.Print(`Open Perf HUD ` + version + ` — FPS/CPU/GPU/RAM overlay

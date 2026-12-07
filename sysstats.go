@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -343,6 +344,98 @@ func procName(pid uint32) string {
 	}
 	name := filepath.Base(windows.UTF16ToString(buf[:n]))
 	return strings.TrimSuffix(name, ".exe")
+}
+
+// ---- Visible apps (auto-hide exclusion list) ----
+
+var (
+	procEnumWindows      = moduser32.NewProc("EnumWindows")
+	procIsWindowVisible  = moduser32.NewProc("IsWindowVisible")
+	procGetWindowLongW   = moduser32.NewProc("GetWindowLongW")
+	procGetClassNameW    = moduser32.NewProc("GetClassNameW")
+	procDwmGetWindowAttr = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmGetWindowAttribute")
+)
+
+const dwmwaCloaked = 13 // DWMWA_CLOAKED: UWP windows suspended by the shell
+
+// appEntry: one "Add…" item — name is the exe the exclusions match, label
+// is what the user reads (window title).
+type appEntry struct {
+	name, label string
+}
+
+// enumApps: windowedApps scratch (the EnumWindows callback fills it; the
+// callback runs synchronously on the calling thread).
+var enumApps map[string]string
+
+// windowEnumProc: keeps visible, top-level, titled, non-tool windows that
+// aren't cloaked, ours, the desktop or from a nameless process.
+var windowEnumProc = syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
+	if r1, _, _ := procIsWindowVisible.Call(hwnd); r1 == 0 {
+		return 1
+	}
+	if ex, _, _ := procGetWindowLongW.Call(hwnd, ^uintptr(19) /*GWL_EXSTYLE=-20*/); ex&wsExToolWindow != 0 {
+		return 1
+	}
+	var class [64]uint16
+	if n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&class[0])), 64); n > 0 {
+		switch windows.UTF16ToString(class[:n]) {
+		case "Progman", "WorkerW": // the desktop
+			return 1
+		}
+	}
+	var title [128]uint16
+	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&title[0])), 128)
+	if n == 0 {
+		return 1
+	}
+	var cloaked uint32
+	procDwmGetWindowAttr.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), 4)
+	if cloaked != 0 {
+		return 1
+	}
+	var pid uint32
+	windows.GetWindowThreadProcessId(windows.HWND(hwnd), &pid)
+	if pid == 0 || pid == uint32(windows.GetCurrentProcessId()) {
+		return 1
+	}
+	name := procName(pid)
+	if name == "" {
+		return 1
+	}
+	// our own exes under any name (open-perf-hud, the .exe~ backup, oph-cli
+	// …) are never exclusion candidates; the Win11 input panel is always
+	// "open" and never a choice
+	ln := strings.ToLower(name)
+	if strings.HasPrefix(ln, "open-perf-hud") || strings.HasPrefix(ln, "oph-cli") || ln == "textinputhost" {
+		return 1
+	}
+	if _, seen := enumApps[name]; !seen {
+		enumApps[name] = windows.UTF16ToString(title[:n])
+	}
+	return 1
+})
+
+// windowedApps: the apps with a visible window — what a user calls "the
+// programs I have open"; background services (AggregatorHost and friends)
+// never show up. Sorted by name.
+func windowedApps() []appEntry {
+	enumApps = map[string]string{}
+	procEnumWindows.Call(windowEnumProc, 0)
+	names := make([]string, 0, len(enumApps))
+	for n := range enumApps {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]appEntry, 0, len(names))
+	for _, n := range names {
+		t := []rune(enumApps[n])
+		if len(t) > 32 { // browser titles are endless
+			t = append(t[:32], '…')
+		}
+		out = append(out, appEntry{name: n, label: n + ": " + string(t)})
+	}
+	return out
 }
 
 // ---- Graphics API of a process (module-based refinement) ----

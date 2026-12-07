@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Overlay config (config.json next to the exe).
 type Config struct {
 	Corner      int     `json:"corner"`      // 0=top-left 1=top-right 2=bottom-left 3=bottom-right
+	Monitor     int     `json:"monitor"`     // 0=focused window's monitor, 1..N=that monitor
 	Margin      string  `json:"margin"`      // none|xs|sm|md|lg
 	Opacity     uint8   `json:"opacity"`     // 0-255
 	FontSize    string  `json:"fontSize"`    // xs|sm|md|lg
@@ -28,6 +30,9 @@ type Config struct {
 	OffBottom   offset  `json:"offsetBottom"`
 	RefreshMs   uint32  `json:"refreshMs"` // overlay refresh rate
 	Hotkey      string  `json:"hotkey"`    // "CTRL+SHIFT+O"
+
+	HideWhenIdle   bool     `json:"hideWhenIdle"`   // hide while the focused app draws no frames
+	HideExclusions []string `json:"hideExclusions"` // exe names (no ".exe") the overlay never shows on
 }
 
 // Metrics: per-metric toggles (tray menu ▸ Metrics).
@@ -197,6 +202,10 @@ func (c *Config) normalize() {
 	for _, f := range []*offset{&c.OffLeft, &c.OffRight, &c.OffTop, &c.OffBottom} {
 		*f = clampOffset(*f)
 	}
+	if c.Monitor < 0 {
+		c.Monitor = 0
+	}
+	c.HideExclusions = parseExclusions(strings.Join(c.HideExclusions, ";"))
 }
 
 // fixStr returns the default value if the loaded one is not in the valid table.
@@ -204,6 +213,62 @@ func fixStr(dst *string, valid map[string]int, def string) {
 	if _, ok := valid[*dst]; !ok {
 		*dst = def
 	}
+}
+
+// parseExclusions: "Code; steam.exe" → ["Code", "steam"] — trimmed, empty
+// dropped, ".exe" stripped (any case), deduped case-insensitively.
+func parseExclusions(s string) []string {
+	var out []string
+	for p := range strings.SplitSeq(s, ";") {
+		p = strings.TrimSpace(p)
+		if len(p) > 4 && strings.EqualFold(p[len(p)-4:], ".exe") {
+			p = p[:len(p)-4]
+		}
+		if p == "" {
+			continue
+		}
+		if !slices.ContainsFunc(out, func(x string) bool { return strings.EqualFold(x, p) }) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// excludes: is proc (exe name without .exe) in the hide-when-idle exclusion
+// list? The overlay never shows while one of those is focused.
+func (c *Config) excludes(proc string) bool {
+	return slices.ContainsFunc(c.HideExclusions, func(x string) bool { return strings.EqualFold(x, proc) })
+}
+
+// mergeExclusions: the Settings list's selected names, plus previous
+// exclusions for apps not offered anymore (closed while excluded, they
+// survive until re-offered), deduped case-insensitively.
+func mergeExclusions(selected, prev, offered []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		ln := strings.ToLower(n)
+		if !seen[ln] {
+			seen[ln] = true
+			out = append(out, n)
+		}
+	}
+	for _, n := range selected {
+		add(n)
+	}
+	for _, n := range prev {
+		off := false
+		for _, o := range offered {
+			if strings.EqualFold(o, n) {
+				off = true
+				break
+			}
+		}
+		if !off {
+			add(n)
+		}
+	}
+	return out
 }
 
 func SaveConfig(cfg Config) {

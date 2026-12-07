@@ -26,20 +26,22 @@ Con decir *"la fila 3 sobre Gris medio se ve mal"* ya se localiza el caso.
 
 ## Valores esperados del rojo (verificación cruzada del port)
 
-`x = trunc((gray−54.2)/0.7874)` clamp 0..150 → rgb(255,x,x). En las etiquetas
-de fila debe aparecer:
+Match de **luminancia lineal** al gris del texto (no luma gamma: dejaba el
+rojo ~3x más brillante que el texto sobre blanco). Grises más oscuros que el
+rojo puro (Y = 0.2126, gris ~126) → rgb(r,0,0) con suelo 150; el resto
+rgb(255,x,x) con clamp 150. En las etiquetas de fila debe aparecer:
 
 | fila | color         | gris | alerta esperada |
 |-----:|---------------|-----:|-----------------|
 | 1    | White         | 255  | rgb(255,150,150) (clamp) |
 | 2    | White-grey 1  | 224  | rgb(255,150,150) (clamp) |
 | 3    | White-grey 2  | 198  | rgb(255,150,150) (clamp) |
-| 4    | White-grey 3  | 171  | rgb(255,148,148) |
-| 5    | Grey          | 158  | rgb(255,131,131) |
-| 6    | Grey-dark 1   | 138  | rgb(255,106,106) |
-| 7    | Grey-dark 2   | 110  | rgb(255,70,70)   |
-| 8    | Grey-black    | 74   | rgb(255,25,25)   |
-| 9    | Black         | 0    | rgb(255,0,0)     |
+| 4    | White-grey 3  | 171  | rgb(255,136,136) |
+| 5    | Grey          | 158  | rgb(255,113,113) |
+| 6    | Grey-dark 1   | 138  | rgb(255,65,65)   |
+| 7    | Grey-dark 2   | 110  | rgb(222,0,0)     |
+| 8    | Grey-black    | 74   | rgb(154,0,0)     |
+| 9    | Black         | 0    | rgb(150,0,0) (suelo) |
 
 ## Dónde ajustar si algo falla
 

@@ -5,6 +5,7 @@ package main
 // keeps firing while it is open, so every change previews live.
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"syscall"
@@ -28,6 +29,9 @@ const (
 
 	wmCommand        = 0x0111
 	wmCtlcolorstatic = 0x0138
+	wmMeasureitem    = 0x0022
+	wmDrawitem       = 0x002B
+	wmGetfont        = 0x0031
 
 	cbsDropdownlist = 0x0003
 	bsGroupbox      = 0x0007
@@ -58,10 +62,27 @@ const (
 	idCheck = 300 // + index in metricLabels
 	idClose = 400
 
-	idxTextSize  = 1 // comboDefs indexes
-	idxTextColor = 2
-	idxOutline   = 3
-	idxBg        = 4
+	idHide = 500 // auto-hide: checkbox
+	idList = 501 // auto-hide: exclusion list (multi-select)
+
+	lbAddstring       = 0x0180
+	lbSetsel          = 0x0185
+	lbGetsel          = 0x0187
+	lbGettext         = 0x0189
+	lbsNotify         = 0x0001
+	lbsMultipleSel    = 0x0008
+	lbsOwnerDrawFixed = 0x0010
+	lbsHasStrings     = 0x0040
+	lbnSelchange      = 1
+	odsSelected       = 1
+
+	colorHighlight = 13
+
+	idxMonitor   = 1 // comboDefs indexes
+	idxTextSize  = 2
+	idxTextColor = 3
+	idxOutline   = 4
+	idxBg        = 5
 
 	maxOff = 9999
 )
@@ -74,6 +95,9 @@ var (
 	procAdjustWindowRect = moduser32.NewProc("AdjustWindowRect")
 	procLoadCursorW      = moduser32.NewProc("LoadCursorW")
 	procGetStockObject   = modgee32.NewProc("GetStockObject")
+	procMoveToEx         = modgee32.NewProc("MoveToEx")
+	procLineTo           = modgee32.NewProc("LineTo")
+	procRectangle        = modgee32.NewProc("Rectangle")
 )
 
 // comboDef: one COMBOBOX row — options, current index and setter. Successor
@@ -92,9 +116,36 @@ func curStr(opts []string, get func(*Config) string) func(*Config) int {
 
 var orientationNames = []string{orientations[0].name, orientations[1].name}
 
+// monitorOpts: labels for the Monitor combo — Focused, then one entry per
+// attached monitor with its number, resolution and primary mark (Windows'
+// enumeration numbers don't always match the ones in its own Settings app).
+func monitorOpts() []string {
+	out := []string{"Focused"}
+	for i, m := range monitors() {
+		s := fmt.Sprintf("%d · %dx%d", i+1,
+			m.RcMonitor.Right-m.RcMonitor.Left, m.RcMonitor.Bottom-m.RcMonitor.Top)
+		if m.DwFlags&1 != 0 { // MONITORINFOF_PRIMARY
+			s += " (primary)"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// monitorCur: index of the current monitor option; a monitor that no longer
+// exists shows as Focused (the position fallback behaves the same).
+func monitorCur(c *Config) int {
+	if c.Monitor > len(monitors()) { // no comboDefs ref: init cycle
+		return 0
+	}
+	return c.Monitor
+}
+
 var comboDefs = []comboDef{
 	{"Position", cornerNames[:], func(c *Config) int { return c.Corner },
 		func(o *overlay, i int) { o.cfg.Corner = i }},
+	{"Monitor", nil, monitorCur, // opts built per dialog open (monitorOpts)
+		func(o *overlay, i int) { o.cfg.Monitor = i }},
 	{"Text size", fontSizes, curStr(fontSizes, func(c *Config) string { return c.FontSize }),
 		func(o *overlay, i int) { o.cfg.FontSize = fontSizes[i]; o.makeFont() }},
 	{"Text color", colorOpts, curStr(colorOpts, func(c *Config) string { return c.TextColor }),
@@ -126,6 +177,25 @@ type settingsDlg struct {
 	combos []uintptr // len(comboDefs)
 	edits  []uintptr // len(offLabels)
 	checks []uintptr // len(metricLabels)
+
+	hideChk  uintptr    // auto-hide checkbox
+	exclList uintptr    // open apps, multi-select owner-draw; selected = excluded
+	addApps  []appEntry // what the list offers (label → name)
+}
+
+// measureItem / drawItem: MEASUREITEMSTRUCT / DRAWITEMSTRUCT, exact x64
+// C layout — the owner-drawn exclusion list box.
+
+type measureItem struct {
+	CtlType, CtlID, ItemID, ItemWidth, ItemHeight uint32
+	ItemData                                      uintptr
+}
+
+type drawItem struct {
+	CtlType, CtlID, ItemID, ItemAction, ItemState uint32
+	HwndItem, Hdc                                 uintptr
+	Rc                                            rect
+	ItemData                                      uintptr
 }
 
 var (
@@ -158,8 +228,8 @@ func openSettings(ov *overlay) {
 		}
 		settingsRegistered = true
 	}
-	// client 420x668 → total window size via AdjustWindowRect
-	rc := rect{Right: 420, Bottom: 668}
+	// client 420x894 → total window size via AdjustWindowRect
+	rc := rect{Right: 420, Bottom: 894}
 	procAdjustWindowRect.Call(uintptr(unsafe.Pointer(&rc)), wsOverlappedWindow, 0)
 	title, _ := syscall.UTF16PtrFromString("Open Perf HUD — Settings")
 	hwnd, _, _ := procCreateWindowExW.Call(0,
@@ -177,6 +247,8 @@ func openSettings(ov *overlay) {
 		checks: make([]uintptr, len(metricLabels))}
 	d.font = d.makeFont()
 	settingsInst = d
+	// monitor options are rebuilt on every open: monitors come and go
+	comboDefs[idxMonitor].opts = monitorOpts()
 	d.buildControls()
 	procShowWindow.Call(hwnd, swShow)
 	procSetForegroundWindow.Call(hwnd)
@@ -198,6 +270,16 @@ func settingsWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintp
 	case wmCommand:
 		if d := settingsInst; d != nil {
 			d.command(wParam)
+		}
+	case wmMeasureitem:
+		if mi := (*measureItem)(uintptrPtr(lParam)); mi.CtlID == idList {
+			mi.ItemHeight, mi.ItemWidth = 20, 260
+			return 1 // TRUE: measured
+		}
+	case wmDrawitem:
+		if di := (*drawItem)(uintptrPtr(lParam)); di.CtlID == idList && settingsInst != nil {
+			settingsInst.drawExclItem(di)
+			return 1 // TRUE: drawn
 		}
 	case wmCtlcolorstatic: // labels and group boxes: paint their text on white
 		brush, _, _ := procGetStockObject.Call(whiteBrush)
@@ -245,9 +327,31 @@ func (d *settingsDlg) command(wParam uintptr) {
 		chk, _, _ := procSendMessageW.Call(d.checks[i], bmGetcheck, 0, 0)
 		*ov.cfg.metricPtrs()[i] = chk == bstChecked
 		ov.cfgChanged()
+	case code == bnClicked && id == idHide:
+		chk, _, _ := procSendMessageW.Call(d.hideChk, bmGetcheck, 0, 0)
+		ov.cfg.HideWhenIdle = chk == bstChecked
+		ov.autoHidden = false // un-hide immediately when re-enabled
+		ov.applyVisible()
+		ov.cfgChanged()
+	case code == lbnSelchange && id == idList:
+		d.syncExclusions()
 	case code == bnClicked && id == idClose:
 		procDestroyWindow.Call(d.hwnd)
 	}
+}
+
+// syncExclusions: the list selection → HideExclusions; an exclusion for an
+// app not offered (closed while excluded) survives until re-offered.
+func (d *settingsDlg) syncExclusions() {
+	var selected, offered []string
+	for i, a := range d.addApps {
+		offered = append(offered, a.name)
+		if sel, _, _ := procSendMessageW.Call(d.exclList, lbGetsel, uintptr(i), 0); int(sel) > 0 {
+			selected = append(selected, a.name)
+		}
+	}
+	d.ov.cfg.HideExclusions = mergeExclusions(selected, d.ov.cfg.HideExclusions, offered)
+	d.ov.cfgChanged()
 }
 
 // syncBg: with Dynamic the background is forced to 0 (sampleGray needs the
@@ -290,38 +394,91 @@ func (d *settingsDlg) buildControls() {
 		d.ctl("BUTTON", text, bsGroupbox, 8, y, 404, h, 0)
 	}
 
-	group("Layout", 8, 244)
-	for i := range 6 { // Position … Layout
+	group("Layout", 8, 280)
+	for i := range 7 { // Position, Monitor … Layout
 		d.combo(int32(i), 36+36*int32(i))
 	}
-	group("Spacing", 260, 132)
-	for i := 6; i < len(comboDefs); i++ { // Margin, Inner margin, Item spacing
-		d.combo(int32(i), 288+36*int32(i-6))
+	group("Spacing", 296, 132)
+	for i := 7; i < len(comboDefs); i++ { // Margin, Inner margin, Item spacing
+		d.combo(int32(i), 324+36*int32(i-7))
 	}
 	d.syncBg()
 	d.syncOutline()
 
-	group("Offsets (px)", 400, 68)
+	group("Offsets (px)", 436, 68)
 	ptrs := offPtrs(&d.ov.cfg)
 	for i := range offLabels {
 		x := int32(18 + i*94)
-		d.ctl("STATIC", offLabels[i], 0, x, 432, 48, 20, 0)
-		d.edits[i] = d.ctl("EDIT", "", wsBorder|wsTabStop|esNumber, x+48, 428, 44, 26, int32(idOff+i))
+		d.ctl("STATIC", offLabels[i], 0, x, 468, 48, 20, 0)
+		d.edits[i] = d.ctl("EDIT", "", wsBorder|wsTabStop|esNumber, x+48, 464, 44, 26, int32(idOff+i))
 		setWinText(d.edits[i], strconv.Itoa(int(*ptrs[i])))
 	}
 
-	group("Metrics", 476, 144)
+	group("Metrics", 512, 144)
 	mptrs := d.ov.cfg.metricPtrs()
 	for i, label := range metricLabels {
 		x := int32(20 + (i/5)*192)
-		y := int32(502 + (i%5)*23)
+		y := int32(538 + (i%5)*23)
 		d.checks[i] = d.ctl("BUTTON", label, bsAutocheckbox|wsTabStop, x, y, 184, 22, int32(idCheck+i))
 		if *mptrs[i] {
 			procSendMessageW.Call(d.checks[i], bmSetcheck, bstChecked, 0)
 		}
 	}
 
-	d.ctl("BUTTON", "Close", bsPushbutton|wsTabStop, 160, 630, 100, 30, idClose)
+	group("Auto-hide", 664, 184)
+	d.hideChk = d.ctl("BUTTON", "Hide when nothing is drawing frames", bsAutocheckbox|wsTabStop, 20, 692, 384, 22, idHide)
+	if d.ov.cfg.HideWhenIdle {
+		procSendMessageW.Call(d.hideChk, bmSetcheck, bstChecked, 0)
+	}
+	d.ctl("STATIC", "Exclude processes", 0, 20, 728, 100, 20, 0)
+	d.exclList = d.ctl("LISTBOX", "", lbsNotify|lbsMultipleSel|lbsOwnerDrawFixed|lbsHasStrings|wsBorder|wsVScroll|wsTabStop, 124, 724, 280, 116, int32(idList))
+	d.addApps = windowedApps()
+	for i, a := range d.addApps {
+		if d.ov.cfg.excludes(a.name) {
+			procSendMessageW.Call(d.exclList, lbSetsel, 1, uintptr(i))
+		}
+		t, _ := syscall.UTF16PtrFromString(a.label)
+		procSendMessageW.Call(d.exclList, lbAddstring, 0, uintptr(unsafe.Pointer(t)))
+	}
+
+	d.ctl("BUTTON", "Close", bsPushbutton|wsTabStop, 160, 856, 100, 30, idClose)
+}
+
+// drawExclItem: one row of the exclusion list — a checkbox (selection is
+// the excluded state: LB_SETSEL drives it, ODS_SELECTED reads it) next to
+// "name: window title".
+func (d *settingsDlg) drawExclItem(di *drawItem) {
+	hdc := di.Hdc
+	sel := di.ItemState&odsSelected != 0
+	brush := uintptr(colorWindow + 1) // window color (white), like the dialog background
+	text := uintptr(0)                // black
+	if sel {
+		brush = uintptr(colorHighlight + 1) // system color brush: the +1 pseudo-handle, never GetStockObject
+		text = 0x00FFFFFF
+	}
+	procFillRect.Call(hdc, uintptr(unsafe.Pointer(&di.Rc)), brush)
+	// checkbox: a fresh DC draws white-filled with a black border
+	box := int32(13)
+	cy := (di.Rc.Bottom + di.Rc.Top) / 2
+	l, t, r, b := di.Rc.Left+4, cy-box/2, di.Rc.Left+4+box, cy+box/2
+	procRectangle.Call(hdc, uintptr(l), uintptr(t), uintptr(r), uintptr(b))
+	if sel {
+		// an X, not a check: we are excluding, not approving
+		procMoveToEx.Call(hdc, uintptr(l+3), uintptr(t+3), 0)
+		procLineTo.Call(hdc, uintptr(r-3), uintptr(b-3))
+		procMoveToEx.Call(hdc, uintptr(r-3), uintptr(t+3), 0)
+		procLineTo.Call(hdc, uintptr(l+3), uintptr(b-3))
+	}
+	// text
+	var buf [128]uint16
+	if n, _, _ := procSendMessageW.Call(di.HwndItem, lbGettext, uintptr(di.ItemID), uintptr(unsafe.Pointer(&buf[0]))); n > 0 {
+		f, _, _ := procSendMessageW.Call(di.HwndItem, wmGetfont, 0, 0)
+		old, _, _ := procSelectObject.Call(hdc, f)
+		procSetBkMode.Call(hdc, 1) // TRANSPARENT
+		procSetTextColor.Call(hdc, text)
+		procTextOutW.Call(hdc, uintptr(di.Rc.Left+22), uintptr(di.Rc.Top+3), uintptr(unsafe.Pointer(&buf[0])), n)
+		procSelectObject.Call(hdc, old)
+	}
 }
 
 // combo creates the i-th combo row at y: label, options, current selection.
@@ -360,9 +517,9 @@ func atoiOr0(s string) int {
 	return n
 }
 
-// winText: current text of a control.
+// winText: current text of a control (512: the exclusion list is free text).
 func winText(hwnd uintptr) string {
-	var buf [16]uint16
+	var buf [512]uint16
 	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	return windows.UTF16ToString(buf[:n])
 }
@@ -370,4 +527,11 @@ func winText(hwnd uintptr) string {
 func setWinText(hwnd uintptr, s string) {
 	t, _ := syscall.UTF16PtrFromString(s)
 	procSetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(t)))
+}
+
+// uintptrPtr: reinterpret lParam's bits as a pointer — WM_DRAWITEM /
+// WM_MEASUREITEM hand us real pointers as LPARAM, but the direct
+// uintptr → unsafe.Pointer conversion trips go vet's unsafeptr check.
+func uintptrPtr(p uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&p))
 }
