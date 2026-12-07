@@ -5,7 +5,8 @@
 ### Added
 
 - Add a Monitor option in Settings: keep following the screen of the game window (Focused) or pin the overlay to one of your monitors; if that monitor is unplugged, the overlay goes back to following the game window
-- Add automatic hiding while nothing is drawing frames (desktop, browsers); the overlay comes back with the first frame, and a list of processes can keep it hidden for good on the apps you pick
+- Add automatic hiding while nothing is drawing frames (desktop, browsers); the overlay comes back with the first frame
+- Add a process exclusion list: the overlay never appears on the apps you pick, whether they draw frames or not
 
 ### Fixed
 
