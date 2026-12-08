@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Change the stock look: top-left, automatic text color with no background, and VRAM/RAM as percentages only
 - Regroup Settings into two columns so the window fits small screens, with Monitor and the hide-when-idle switch together under "Visibility"
 - Show the process exclusion list as Windows check boxes: click an app to mark it, and the overlay never appears there
 
