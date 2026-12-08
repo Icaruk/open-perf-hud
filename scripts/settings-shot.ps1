@@ -29,7 +29,7 @@ public class Shot {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     public struct RECT { public int Left, Top, Right, Bottom; }
 
     // FindWindow is unreliable from some shells (it even misses Progman);
@@ -62,13 +62,16 @@ $r = New-Object Shot+RECT
 $w = $r.Right - $r.Left
 $ht = $r.Bottom - $r.Top
 
-# PrintWindow (PW_RENDERFULLCONTENT): captures the window contents even if
-# another window is on top — no focus stealing needed.
+# Screen grab, not PrintWindow: the window only has the real DWM frame
+# (rounded corners on Windows 11, correct caption) on screen, and PrintWindow
+# draws it without any of that. The dialog is foregrounded and nothing is
+# assumed about what was behind it.
+[Shot]::SetForegroundWindow($h) | Out-Null
+Start-Sleep -Milliseconds 400
+
 $bmp = New-Object System.Drawing.Bitmap($w, $ht)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
-$hdc = $g.GetHdc()
-[Shot]::PrintWindow($h, $hdc, 2) | Out-Null
-$g.ReleaseHdc($hdc)
+$g.CopyFromScreen($r.Left, $r.Top, 0, 0, (New-Object System.Drawing.Size($w, $ht)))
 $g.Dispose()
 
 New-Item -ItemType Directory -Force -Path .\docs | Out-Null
