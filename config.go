@@ -159,9 +159,10 @@ func (c *Config) textGray() int {
 	return colorGray[c.TextColor]
 }
 
-var defaultCfg = Config{Corner: 1, Margin: "none", Opacity: 180, FontSize: "sm", Orientation: "horizontal",
-	RefreshMs: 500, Hotkey: "CTRL+SHIFT+O", BgOpacity: 25, InnerMargin: "none", Spacing: "xs", TextColor: "White-grey 2", Outline: "sm", TempWarn: tempWarnDefault,
-	Metrics: Metrics{Name: false, FPS: true, CPUPct: true, GPUPct: true, GPUTemp: true, VRAMPct: true, VRAMGB: true, RAMPct: true, RAMGB: true}}
+var defaultCfg = Config{Corner: 0, Margin: "none", Opacity: 180, FontSize: "sm", Orientation: "horizontal",
+	RefreshMs: 500, Hotkey: "CTRL+SHIFT+O", BgOpacity: 0, InnerMargin: "none", Spacing: "xs", TextColor: "Dynamic", Outline: "none", TempWarn: tempWarnDefault,
+	HideWhenIdle: true,
+	Metrics:      Metrics{Name: false, FPS: true, CPUPct: true, GPUPct: true, GPUTemp: true, VRAMPct: true, VRAMGB: false, RAMPct: true, RAMGB: false}}
 
 func configPath() string {
 	exe, err := os.Executable()

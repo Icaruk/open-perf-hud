@@ -53,6 +53,7 @@ func TestSnapBg(t *testing.T) {
 // Dynamic forces the background off (sampleGray needs the real background).
 func TestNormalize(t *testing.T) {
 	cfg := defaultCfg
+	cfg.TextColor = "White-grey 2" // a fixed gray: the snap below must survive
 	cfg.BgOpacity = 33
 	cfg.OffLeft = -5
 	cfg.OffBottom = 12000
@@ -126,7 +127,7 @@ func TestExcludes(t *testing.T) {
 }
 
 func TestTextGray(t *testing.T) {
-	cfg := defaultCfg // White-grey 2
+	cfg := defaultCfg // Dynamic: base/fallback gray
 	if g := cfg.textGray(); g != 198 {
 		t.Errorf("textGray(default) = %d, want 198", g)
 	}

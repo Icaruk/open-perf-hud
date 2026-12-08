@@ -78,15 +78,15 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
 
 ```json
 {
-  "corner": 1,
+  "corner": 0,
   "monitor": 0,
   "margin": "none",
   "opacity": 180,
   "fontSize": "sm",
   "orientation": "horizontal",
-  "bgOpacity": 25,
-  "textColor": "White-grey 2",
-  "outline": "sm",
+  "bgOpacity": 0,
+  "textColor": "Dynamic",
+  "outline": "none",
   "innerMargin": "none",
   "spacing": "xs",
   "offsetLeft": 0,
@@ -94,12 +94,12 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
   "offsetTop": 0,
   "offsetBottom": 0,
   "metrics": {
-    "name": false, "fps": true, "cpuPct": true, "gpuPct": true, "gpuTemp": true,
-    "vramPct": true, "vramGB": true, "ramPct": true, "ramGB": true
+    "name": false, "fps": true, "api": false, "cpuPct": true, "gpuPct": true,
+    "gpuTemp": true, "vramPct": true, "vramGB": false, "ramPct": true, "ramGB": false
   },
   "refreshMs": 500,
   "hotkey": "CTRL+SHIFT+O",
-  "hideWhenIdle": false,
+  "hideWhenIdle": true,
   "hideExclusions": [],
   "tempWarn": 85
 }
