@@ -83,6 +83,16 @@ func TestNormalize(t *testing.T) {
 	if !slices.Equal(cfg.HideExclusions, []string{"Code"}) {
 		t.Errorf("hideExclusions = %q, want [Code]", cfg.HideExclusions)
 	}
+
+	// the temperature warning stays inside 30-120 °C
+	for _, c := range []struct{ in, want int }{{0, 30}, {29, 30}, {95, 95}, {121, 120}} {
+		if got := clampTemp(c.in); got != c.want {
+			t.Errorf("clampTemp(%d) = %d, want %d", c.in, got, c.want)
+		}
+	}
+	if defaultCfg.TempWarn != 85 {
+		t.Errorf("default tempWarn = %d, want 85", defaultCfg.TempWarn)
+	}
 }
 
 // parseExclusions: "; "-separated names, trimmed, ".exe" stripped (any case),

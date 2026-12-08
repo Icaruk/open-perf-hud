@@ -71,6 +71,7 @@ const (
 	tpmNonotify    = 0x0080
 
 	mfSeparator = 0x0800
+	mfDisabled  = 0x0002
 )
 
 var (
@@ -277,7 +278,7 @@ func restartRunning() bool {
 }
 
 // runOverlay creates window, tray and hotkey and runs the message loop. Blocks.
-func runOverlay(cfg Config, tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter, fpsCleanup func()) error {
+func runOverlay(cfg Config, tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter, fpsCleanup func(), openSettingsOnStart bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -314,6 +315,9 @@ func runOverlay(cfg Config, tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter, f
 	ov.position()
 	procShowWindow.Call(hwnd, swShowNoActivate)
 	ov.addTray()
+	if openSettingsOnStart {
+		openSettings(ov)
+	}
 
 	if mods, vk, err := parseHotkey(cfg.Hotkey); err == nil {
 		procRegisterHotKey.Call(hwnd, idHotkey, uintptr(mods), uintptr(vk))
@@ -418,7 +422,8 @@ func (ov *overlay) lines() [][]seg {
 		its = append(its, item{title: "GPU", val: s.GPUTxt(), alert: s.GPU >= alertGPUPct})
 	}
 	if m.GPUTemp {
-		its = append(its, item{title: "GPU", val: s.TempTxt()})
+		// -1 (n/a) never alerts: it is below any threshold
+		its = append(its, item{title: "GPU", val: s.TempTxt(), alert: s.GPUTemp >= float64(ov.cfg.TempWarn)})
 	}
 	if m.VRAMPct || m.VRAMGB {
 		var parts []string
@@ -942,6 +947,7 @@ func (ov *overlay) buildMenu() uintptr {
 		t, _ := syscall.UTF16PtrFromString(text)
 		procAppendMenuW.Call(menu, 0, id, uintptr(unsafe.Pointer(t)))
 	}
+
 	add("Settings…", menuSettings)
 	toggleTxt := "Hide overlay"
 	if !ov.visible {
@@ -949,6 +955,12 @@ func (ov *overlay) buildMenu() uintptr {
 	}
 	add(toggleTxt, menuToggle)
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
+
+	ver, _ := syscall.UTF16PtrFromString("v" + version)
+	procAppendMenuW.Call(menu, mfDisabled, 0, uintptr(unsafe.Pointer(ver))) // version: informational
+
+	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
+
 	add("Exit", menuQuit)
 	return menu
 }

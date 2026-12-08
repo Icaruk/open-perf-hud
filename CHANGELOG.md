@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.6.0] - 2026-12-08
+
+### Changed
+
+- Regroup Settings into two columns so the window fits small screens, with Monitor and the hide-when-idle switch together under "Visibility"
+- Show the process exclusion list as Windows check boxes: click an app to mark it, and the overlay never appears there
+
+### Added
+
+- Add a temperature warning: the GPU temperature turns red from the level you set in Settings (30–120 °C, 85 by default)
+
 ## [1.5.0] - 2026-12-07
 
 ### Added
@@ -73,6 +84,7 @@ _First release: single 4 MB exe, no installer, no dependencies. Windows 10/11 x6
 - Add an always-on-top, click-through overlay with per-pixel alpha showing FPS of the focused app (from ETW present events, no injected DLL), CPU %, RAM, GPU %, VRAM and GPU temperature
 - Add tray menu, `CTRL+SHIFT+O` hotkey, single instance, and settings saved to `config.json` next to the exe
 
+[1.6.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.5.0
 [1.4.1]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.4.1
 [1.4.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.4.0

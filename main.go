@@ -11,13 +11,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const version = "1.5.0"
+const version = "1.6.0"
 
 func usage() {
 	fmt.Print(`Open Perf HUD ` + version + ` — FPS/CPU/GPU/RAM overlay
 
 Usage:
   open-perf-hud.exe            overlay (asks for UAC only if the system requires admin for ETW)
+  open-perf-hud.exe --settings overlay, and opens the Settings window (used by docs/settings.png)
   open-perf-hud.exe --cli      console metrics (FPS only if ETW starts)
   open-perf-hud.exe --probe [dur]  ETW event histogram, e.g. --probe 10s
 
@@ -25,12 +26,17 @@ Config: config.json next to the exe, or the system tray menu.
 `)
 }
 
-// elevate relaunches the process asking for UAC. Returns false if the user cancels.
-func elevate() bool {
+// elevate relaunches the process asking for UAC. args are passed through
+// (--settings). Returns false if the user cancels.
+func elevate(args string) bool {
 	exe, _ := os.Executable()
 	verb, _ := windows.UTF16PtrFromString("runas")
 	file, _ := windows.UTF16PtrFromString(exe)
-	return windows.ShellExecute(0, verb, file, nil, nil, 1 /*SW_SHOWNORMAL*/) == nil
+	var params *uint16
+	if args != "" {
+		params, _ = windows.UTF16PtrFromString(args)
+	}
+	return windows.ShellExecute(0, verb, file, params, nil, 1 /*SW_SHOWNORMAL*/) == nil
 }
 
 func main() {
@@ -38,7 +44,9 @@ func main() {
 	args := os.Args[1:]
 	switch {
 	case len(args) == 0:
-		runOverlayMode()
+		runOverlayMode(false)
+	case args[0] == "--settings":
+		runOverlayMode(true)
 	case args[0] == "--cli":
 		runCLI()
 	case args[0] == "--probe":
@@ -67,7 +75,7 @@ func startMeters() (Config, *CPUMeter, *GPUMeter, *FPSTracker, func(), error) {
 	return cfg, cpu, gpu, tracker, cleanup, err
 }
 
-func runOverlayMode() {
+func runOverlayMode(openSettingsOnStart bool) {
 	mu, existed := grabInstanceMutex()
 	if existed {
 		windows.CloseHandle(windows.Handle(mu)) // we don't hold the other instance's mutex
@@ -85,17 +93,21 @@ func runOverlayMode() {
 		}
 	}
 
+	settingsArg := ""
+	if openSettingsOnStart {
+		settingsArg = "--settings" // survives the UAC relaunch
+	}
 	cfg, cpu, gpu, tracker, cleanup, err := startMeters()
 	if err != nil {
 		// On many systems the ETW session starts without admin; if this one rejects it, UAC.
-		if elevate() {
+		if elevate(settingsArg) {
 			windows.CloseHandle(windows.Handle(mu)) // the elevated child must be able to create it
 			return
 		}
 		fmt.Println("Warning: ETW unavailable, FPS disabled:", err)
 	}
 	defer gpu.Close()
-	if err := runOverlay(cfg, tracker, cpu, gpu, cleanup); err != nil {
+	if err := runOverlay(cfg, tracker, cpu, gpu, cleanup, openSettingsOnStart); err != nil {
 		fmt.Println("Error:", err)
 		os.Exit(1)
 	}

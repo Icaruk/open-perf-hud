@@ -253,6 +253,23 @@ func TestMergeExclusions(t *testing.T) {
 	}
 }
 
+// GPU temperature alert: red from the configured warning up; n/a never.
+func TestLinesTempAlert(t *testing.T) {
+	cfg := defaultCfg
+	cfg.Orientation = "vertical"
+	cfg.Metrics.GPUPct = false // only the temp line is titled GPU now
+	cfg.TempWarn = 85
+	for _, c := range []struct {
+		temp float64
+		want bool
+	}{{-1, false}, {84, false}, {85, true}, {110, true}} {
+		ov := &overlay{cfg: cfg, snap: Snapshot{GPUTemp: c.temp}}
+		if got := alertOf(t, ov.lines(), "GPU"); got != c.want {
+			t.Errorf("temp %v: alert = %v, want %v", c.temp, got, c.want)
+		}
+	}
+}
+
 // Alert threshold per metric: CPU/GPU >=99, RAM/VRAM >=95% of the total; n/a
 // and values just below the threshold don't alert. Alerts fire with every
 // text color (alertRed tints the red for contrast with each gray).
@@ -299,8 +316,9 @@ func TestStructLayoutC(t *testing.T) {
 	}{
 		{"notifyIconDataW", unsafe.Sizeof(notifyIconDataW{}), 976},
 		{"monitorInfo", unsafe.Sizeof(monitorInfo{}), 40},
-		{"measureItem", unsafe.Sizeof(measureItem{}), 32},
-		{"drawItem", unsafe.Sizeof(drawItem{}), 64},
+		{"tvItem", unsafe.Sizeof(tvItem{}), 56},
+		{"tvInsert", unsafe.Sizeof(tvInsert{}), 72},
+		{"nmHdr", unsafe.Sizeof(nmHdr{}), 24},
 		{"msg", unsafe.Sizeof(msg{}), 48},
 		{"wndClassExW", unsafe.Sizeof(wndClassExW{}), 80},
 		{"paintStruct", unsafe.Sizeof(paintStruct{}), 72},

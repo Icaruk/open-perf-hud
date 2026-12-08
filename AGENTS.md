@@ -22,27 +22,15 @@
 
 ## Releases (GitHub)
 
-1. Bump `const version` in `main.go` (semver: fix → patch, feature → minor).
-2. `task check` → `task build`.
-3. Commit, `git pull --rebase`, push (the remote moves — README edits happen
-   from the web).
-4. `gh release create vX.Y.Z open-perf-hud.exe --title vX.Y.Z --notes-file <file>`
-   (long notes or special chars break `--notes` in pwsh; write them to a file).
-   - Notes follow [Common Changelog](https://common-changelog.org): changes
-     grouped under `### Changed`, `### Added`, `### Removed`, `### Fixed` (in
-     that order, only the ones that apply), one line each, imperative mood
-     ("Add…", "Fix…"), breaking changes first with a bold **Breaking:** prefix,
-     skip internal noise. Categories are exactly those four — no "New".
-   - Mirror every entry into `CHANGELOG.md` (latest first, `## X.Y.Z - DATE`,
-     reference links to the GitHub release at the bottom) and commit it before
-     tagging the release.
-   - Notes are still **for non-technical users**: what changed, from the user's
-     point of view ("the text could stay white and become hard to read; now it
-     switches to dark"). No internals, no GDI/StretchBlt jargon.
-   - Replacing a broken asset without a new release:
-     `gh release upload vX.Y.Z open-perf-hud.exe --clobber`.
-5. Sanity-check the exe after any release build change: PE subsystem must be 2
-   (GUI). PowerShell: read the uint16 at PE header offset +0x5C.
+Full step-by-step guide: **[HOW_TO_RELEASE.md](HOW_TO_RELEASE.md)**.
+
+Short version: bump `const version` in `main.go` (feature → minor, fix →
+patch) → `task check` → `task build` → `task settings-shot` → README and
+`CHANGELOG.md` ([Common Changelog](https://common-changelog.org), for
+non-technical users) → commit, `git pull --rebase`, push → `gh release
+create vX.Y.Z open-perf-hud.exe --title vX.Y.Z --notes-file <file>`.
+Replacing a broken asset without a new release:
+`gh release upload vX.Y.Z open-perf-hud.exe --clobber`.
 
 ## Repo gotchas
 

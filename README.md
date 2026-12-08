@@ -49,7 +49,7 @@ One `.exe`, nothing else to install.
 
 Everything is in the Settings window (tray icon → **Settings…**), and saved to `config.json` next to the exe:
 
-<img width="350" alt="image" src="https://github.com/user-attachments/assets/bbeafae8-cb80-4d94-945d-99218d52ac53" />
+<img width="350" alt="Settings" src="docs/settings.png" />
 
 | Setting | What it changes |
 |---|---|
@@ -64,10 +64,11 @@ Everything is in the Settings window (tray icon → **Settings…**), and saved 
 | Margin | distance from the screen edge |
 | Inner margin | padding inside the box |
 | Item spacing | gap between items, `none` packs them tight |
+| Temperature warning | GPU temperature (°C, 30–120) from which the temperature turns red |
 | Offset left / right / top / bottom | extra pixels from each edge, 0–9999 |
 | Auto-hide | hide the overlay while nothing is drawing frames (desktop, browsers) and bring it back with the first frame; the Exclude processes list marks the apps the overlay never appears on with `[excluded]` |
 
-A value over its threshold (CPU/GPU 99 %, RAM/VRAM 95 %) turns red in any text color — the red is tinted to keep good contrast with the chosen color (and with the sampled background under `Dynamic`).
+A value over its threshold (CPU/GPU 99 %, RAM/VRAM 95 %, GPU temperature over its warning level) turns red in any text color — the red is tinted to keep good contrast with the chosen color (and with the sampled background under `Dynamic`).
 
 Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU 10%`), and the labels are bold.
 
@@ -99,7 +100,8 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
   "refreshMs": 500,
   "hotkey": "CTRL+SHIFT+O",
   "hideWhenIdle": false,
-  "hideExclusions": []
+  "hideExclusions": [],
+  "tempWarn": 85
 }
 ```
 
@@ -119,13 +121,15 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
 - `refreshMs`: how often the overlay updates (500 = twice per second).
 - `hotkey`: any combination of `CTRL`/`SHIFT`/`ALT` and a key, e.g. `CTRL+SHIFT+O`; empty disables it.
 - `hideWhenIdle`: hides the overlay about 2 seconds after the focused app stops drawing frames (desktop, browsers) and brings it back with the first frame; it needs the FPS source, so without admin it stays visible.
-- `hideExclusions`: exe names (no `.exe`) the overlay never appears on while focused, e.g. `["code", "steam"]`, whether they draw frames or not; Settings lists your open apps with `[excluded]` on the selected ones (apps closed while excluded keep their entry).
+- `hideExclusions`: exe names (no `.exe`) the overlay never appears on while focused, e.g. `["code", "steam"]`, whether they draw frames or not; Settings shows your open apps as a check-list (apps closed while excluded keep their entry).
+- `tempWarn`: GPU temperature (°C, 30–120) from which the temperature turns red; 85 by default. `n/a` (no NVIDIA card) never alerts.
 
 Command line (for scripting and bug reports):
 
 | Command | What it does |
 |---|---|
 | `open-perf-hud.exe` | The overlay. |
+| `open-perf-hud.exe --settings` | The overlay with the Settings window open. |
 | `open-perf-hud.exe --cli` | Same metrics, printed to the console, no overlay and no admin prompt. |
 | `open-perf-hud.exe --probe 10s` | Diagnostic histogram of the frame-rate events received. Useful when FPS shows `—`. |
 
@@ -158,7 +162,7 @@ That's Auto-hide in Settings: it hides while nothing is drawing frames and comes
 
 ## Development
 
-Requires Go 1.26+ and [Task](https://taskfile.dev). `task build` (runs `go fix` first, then both exes), `task check` (gofmt/vet/test), `task smoke` (overlay for 6s + CLI for 4s), `task modernize` (`go fix`, standalone), `task run`, `task cli`, `task probe -- 10s`, `task clean`, `task icon` (regenerates icon.ico + rsrc.syso — the exe icon and the themed-controls manifest — from the icon.svg design; requires `go install github.com/tc-hib/go-winres@latest`; IDs are per type, so the icon keeps resource ID 1 that the tray loads).
+Requires Go 1.26+ and [Task](https://taskfile.dev). `task build` (runs `go fix` first, then both exes), `task check` (gofmt/vet/test), `task smoke` (overlay for 6s + CLI for 4s), `task settings-shot` (refreshes `docs/settings.png`), `task modernize` (`go fix`, standalone), `task run`, `task cli`, `task probe -- 10s`, `task clean`, `task icon` (regenerates icon.ico + rsrc.syso — the exe icon and the themed-controls manifest — from the icon.svg design; requires `go install github.com/tc-hib/go-winres@latest`; IDs are per type, so the icon keeps resource ID 1 that the tray loads).
 
 Platform: Win32 + ETW + PDH + DXGI + NVML, all through `syscall`/`golang.org/x/sys/windows` — no cgo, no third-party packages in the binary.
 

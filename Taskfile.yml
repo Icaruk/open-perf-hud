@@ -54,6 +54,12 @@ tasks:
     cmds:
       - pwsh -NoProfile -File scripts/smoke.ps1
 
+  settings-shot:
+    desc: Screenshot of the Settings window -> docs/settings.png (closes the running instance)
+    deps: [build]
+    cmds:
+      - pwsh -NoProfile -File scripts/settings-shot.ps1
+
   clean:
     desc: Delete the exes
     cmds:

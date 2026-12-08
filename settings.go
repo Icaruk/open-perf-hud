@@ -28,10 +28,8 @@ const (
 	wsVScroll          = 0x00200000
 
 	wmCommand        = 0x0111
+	wmNotify         = 0x004E
 	wmCtlcolorstatic = 0x0138
-	wmMeasureitem    = 0x0022
-	wmDrawitem       = 0x002B
-	wmGetfont        = 0x0031
 
 	cbsDropdownlist = 0x0003
 	bsGroupbox      = 0x0007
@@ -62,21 +60,33 @@ const (
 	idCheck = 300 // + index in metricLabels
 	idClose = 400
 
-	idHide = 500 // auto-hide: checkbox
-	idList = 501 // auto-hide: exclusion list (multi-select)
+	idHide = 500 // hide-when-idle checkbox
+	idList = 501 // exclusion check-list (flat tree view)
+	idTemp = 502 // temperature warning edit
 
-	lbAddstring       = 0x0180
-	lbSetsel          = 0x0185
-	lbGetsel          = 0x0187
-	lbGettext         = 0x0189
-	lbsNotify         = 0x0001
-	lbsMultipleSel    = 0x0008
-	lbsOwnerDrawFixed = 0x0010
-	lbsHasStrings     = 0x0040
-	lbnSelchange      = 1
-	odsSelected       = 1
-
-	colorHighlight = 13
+	// Exclusion list: a SysTreeView32 with TVS_CHECKBOXES — Windows' own
+	// check list, themed boxes included, nothing drawn by us.
+	tvsShowselAlways   = 0x0020
+	tvsCheckboxes      = 0x0100
+	tvsFullRowSelect   = 0x1000
+	iccTreeview        = 0x0002
+	tvFirst            = 0x1100
+	tvmSetIndent       = tvFirst + 7
+	tvmGetNextItem     = tvFirst + 10
+	tvmInsertItemW     = tvFirst + 50
+	tvmGetItemW        = tvFirst + 62
+	tvmSetItemW        = tvFirst + 63
+	tvgnRoot           = 0
+	tvgnNext           = 1
+	tvnSelChangingA    = -401
+	tvnSelChangingW    = -450
+	tvifText           = 0x0001
+	tvifState          = 0x0008
+	tvifHandle         = 0x0010
+	tvisStateImageMask = 0xF000
+	tvStateChecked     = 0x2000 // INDEXTOSTATEIMAGEMASK(2): 1 = empty box, 2 = checked
+	tviLast            = ^uintptr(1)
+	gwlStyle           = ^uintptr(15)
 
 	idxMonitor   = 1 // comboDefs indexes
 	idxTextSize  = 2
@@ -95,9 +105,10 @@ var (
 	procAdjustWindowRect = moduser32.NewProc("AdjustWindowRect")
 	procLoadCursorW      = moduser32.NewProc("LoadCursorW")
 	procGetStockObject   = modgee32.NewProc("GetStockObject")
-	procMoveToEx         = modgee32.NewProc("MoveToEx")
-	procLineTo           = modgee32.NewProc("LineTo")
-	procRectangle        = modgee32.NewProc("Rectangle")
+	procSetWindowLongW   = moduser32.NewProc("SetWindowLongW")
+
+	modcomctl32         = windows.NewLazySystemDLL("comctl32.dll")
+	procInitCommonCtrls = modcomctl32.NewProc("InitCommonControlsEx")
 )
 
 // comboDef: one COMBOBOX row — options, current index and setter. Successor
@@ -178,24 +189,36 @@ type settingsDlg struct {
 	edits  []uintptr // len(offLabels)
 	checks []uintptr // len(metricLabels)
 
-	hideChk  uintptr    // auto-hide checkbox
-	exclList uintptr    // open apps, multi-select owner-draw; selected = excluded
-	addApps  []appEntry // what the list offers (label → name)
+	hideChk  uintptr    // hide-when-idle checkbox
+	exclList uintptr    // open apps, check-list; checked = excluded
+	addApps  []appEntry // what the list offers (label → name), in item order
+	built    bool       // false while the list is being populated (ignore its notifications)
+	tempEd   uintptr    // temperature warning edit
 }
 
-// measureItem / drawItem: MEASUREITEMSTRUCT / DRAWITEMSTRUCT, exact x64
-// C layout — the owner-drawn exclusion list box.
+// tvItem / tvInsert / nmHdr: TVITEMW / TVINSERTSTRUCTW / NMHDR, exact x64
+// C layout — the exclusion check-list (a flat tree view).
 
-type measureItem struct {
-	CtlType, CtlID, ItemID, ItemWidth, ItemHeight uint32
-	ItemData                                      uintptr
+type tvItem struct {
+	Mask             uint32
+	HItem            uintptr
+	State, StateMask uint32
+	PszText          *uint16
+	CchTextMax       int32
+	IImage           int32
+	ISelImage        int32
+	CChildren        int32
+	LParam           uintptr
 }
 
-type drawItem struct {
-	CtlType, CtlID, ItemID, ItemAction, ItemState uint32
-	HwndItem, Hdc                                 uintptr
-	Rc                                            rect
-	ItemData                                      uintptr
+type tvInsert struct {
+	Parent, After uintptr
+	Item          tvItem
+}
+
+type nmHdr struct {
+	HwndFrom, IDFrom uintptr
+	Code             uint32
 }
 
 var (
@@ -228,10 +251,10 @@ func openSettings(ov *overlay) {
 		}
 		settingsRegistered = true
 	}
-	// client 420x894 → total window size via AdjustWindowRect
-	rc := rect{Right: 420, Bottom: 894}
+	// client 640x695 (bottom = Close's bottom + groupPadB, see buildControls)
+	rc := rect{Right: 640, Bottom: 695}
 	procAdjustWindowRect.Call(uintptr(unsafe.Pointer(&rc)), wsOverlappedWindow, 0)
-	title, _ := syscall.UTF16PtrFromString("Open Perf HUD — Settings")
+	title, _ := syscall.UTF16PtrFromString("Open Perf HUD v" + version + " — Settings")
 	hwnd, _, _ := procCreateWindowExW.Call(0,
 		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(title)),
 		uintptr(wsOverlappedWindow),
@@ -249,6 +272,8 @@ func openSettings(ov *overlay) {
 	settingsInst = d
 	// monitor options are rebuilt on every open: monitors come and go
 	comboDefs[idxMonitor].opts = monitorOpts()
+	icc := [2]uint32{8, iccTreeview} // INITCOMMONCONTROLSEX: size, classes
+	procInitCommonCtrls.Call(uintptr(unsafe.Pointer(&icc[0])))
 	d.buildControls()
 	procShowWindow.Call(hwnd, swShow)
 	procSetForegroundWindow.Call(hwnd)
@@ -271,21 +296,25 @@ func settingsWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintp
 		if d := settingsInst; d != nil {
 			d.command(wParam)
 		}
-	case wmMeasureitem:
-		if mi := (*measureItem)(uintptrPtr(lParam)); mi.CtlID == idList {
-			mi.ItemHeight, mi.ItemWidth = 20, 260
-			return 1 // TRUE: measured
-		}
-	case wmDrawitem:
-		if di := (*drawItem)(uintptrPtr(lParam)); di.CtlID == idList && settingsInst != nil {
-			settingsInst.drawExclItem(di)
-			return 1 // TRUE: drawn
+	case wmNotify:
+		if h := (*nmHdr)(uintptrPtr(lParam)); h.IDFrom == idList {
+			// a check-list, not a navigator: no row highlight, or it would
+			// jump to whichever box was clicked
+			if c := int32(h.Code); c == tvnSelChangingA || c == tvnSelChangingW {
+				return 1 // TRUE: veto the selection change
+			}
+			// the control has already toggled the box by the time it
+			// notifies; just read the new state
+			if settingsInst != nil && settingsInst.built {
+				settingsInst.syncExclusions()
+			}
 		}
 	case wmCtlcolorstatic: // labels and group boxes: paint their text on white
 		brush, _, _ := procGetStockObject.Call(whiteBrush)
 		return brush
 	case wmDestroy:
 		if d := settingsInst; d != nil {
+			d.syncExclusions() // a last toggle whose notification we may have missed
 			procDeleteObject.Call(d.font)
 		}
 		settingsInst = nil // no PostQuitMessage: the overlay keeps running
@@ -333,22 +362,31 @@ func (d *settingsDlg) command(wParam uintptr) {
 		ov.autoHidden = false // un-hide immediately when re-enabled
 		ov.applyVisible()
 		ov.cfgChanged()
-	case code == lbnSelchange && id == idList:
-		d.syncExclusions()
+	case code == enChange && id == idTemp:
+		// live value is clamped; the text itself is rewritten once editing ends
+		ov.cfg.TempWarn = clampTemp(atoiOr0(winText(d.tempEd)))
+		ov.cfgChanged()
+	case code == enKillfocus && id == idTemp:
+		setWinText(d.tempEd, strconv.Itoa(ov.cfg.TempWarn))
 	case code == bnClicked && id == idClose:
 		procDestroyWindow.Call(d.hwnd)
 	}
 }
 
-// syncExclusions: the list selection → HideExclusions; an exclusion for an
-// app not offered (closed while excluded) survives until re-offered.
+// syncExclusions: the check-list's checked items → HideExclusions; an
+// exclusion for an app not offered (closed while excluded) survives until
+// re-offered.
 func (d *settingsDlg) syncExclusions() {
 	var selected, offered []string
-	for i, a := range d.addApps {
-		offered = append(offered, a.name)
-		if sel, _, _ := procSendMessageW.Call(d.exclList, lbGetsel, uintptr(i), 0); int(sel) > 0 {
-			selected = append(selected, a.name)
+	h, _, _ := procSendMessageW.Call(d.exclList, tvmGetNextItem, tvgnRoot, 0)
+	for i := 0; h != 0 && i < len(d.addApps); i++ { // items are in addApps order
+		offered = append(offered, d.addApps[i].name)
+		it := tvItem{Mask: tvifState | tvifHandle, HItem: h, StateMask: tvisStateImageMask}
+		r, _, _ := procSendMessageW.Call(d.exclList, tvmGetItemW, 0, uintptr(unsafe.Pointer(&it)))
+		if r != 0 && it.State&tvisStateImageMask == tvStateChecked {
+			selected = append(selected, d.addApps[i].name)
 		}
+		h, _, _ = procSendMessageW.Call(d.exclList, tvmGetNextItem, tvgnNext, h)
 	}
 	d.ov.cfg.HideExclusions = mergeExclusions(selected, d.ov.cfg.HideExclusions, offered)
 	d.ov.cfgChanged()
@@ -388,104 +426,116 @@ func (d *settingsDlg) syncOutline() {
 	procSendMessageW.Call(d.combos[idxOutline], cbSetcursel, sel, 0)
 }
 
-// buildControls creates the groups, combos, edits, checks and Close button.
+// buildControls creates the groups and controls. Two columns: where/when
+// the overlay shows and its looks on the left, exclusions and spacing on
+// the right.
 func (d *settingsDlg) buildControls() {
-	group := func(text string, y, h int32) {
-		d.ctl("BUTTON", text, bsGroupbox, 8, y, 404, h, 0)
+	// Box layout: every box gets the same breathing room above and below
+	// its content (Offsets is the model), so no control touches a border
+	// and heights follow from the content, never from a hand-picked number.
+	const (
+		rowH      = int32(36) // combo row pitch
+		ctlH      = int32(22) // closed combo / checkbox
+		groupPadT = int32(28) // box top → first control
+		groupPadB = int32(14) // last control → box bottom
+		gap       = int32(8)  // between boxes
+	)
+	boxH := func(pitch, rows, ctl int32) int32 {
+		return groupPadT + (rows-1)*pitch + ctl + groupPadB
+	}
+	group := func(text string, x, y, w, h int32) {
+		d.ctl("BUTTON", text, bsGroupbox, x, y, w, h, 0)
+	}
+	// edit: a single-line numeric EDIT. Its text is top-aligned, so the
+	// control is one line tall and centered on the row, like the combos.
+	edit := func(x, y, w, id int32) uintptr {
+		return d.ctl("EDIT", "", wsBorder|wsTabStop|esNumber, x, y+3, w, 20, id)
 	}
 
-	group("Layout", 8, 280)
-	for i := range 7 { // Position, Monitor … Layout
-		d.combo(int32(i), 36+36*int32(i))
+	// Left column: Visibility over Appearance
+	visY := int32(8)
+	group("Visibility", 8, visY, 300, boxH(rowH, 2, ctlH)) // where and when the overlay shows
+	d.comboAt(1, visY+groupPadT, 20, 112, 184)             // Monitor
+	d.hideChk = d.ctl("BUTTON", "Hide when nothing is drawing frames", bsAutocheckbox|wsTabStop, 20, visY+groupPadT+rowH, 272, ctlH, idHide)
+	if d.ov.cfg.HideWhenIdle {
+		procSendMessageW.Call(d.hideChk, bmSetcheck, bstChecked, 0)
 	}
-	group("Spacing", 296, 132)
-	for i := 7; i < len(comboDefs); i++ { // Margin, Inner margin, Item spacing
-		d.combo(int32(i), 324+36*int32(i-7))
+
+	appY := visY + boxH(rowH, 2, ctlH) + gap
+	group("Appearance", 8, appY, 300, boxH(rowH, 6, ctlH)) // size, colors and position of the box
+	for r, idx := range [6]int32{0, 2, 3, 4, 5, 6} {       // Position, Text size, Text color, Outline, Background, Layout
+		d.comboAt(idx, appY+groupPadT+rowH*int32(r), 20, 112, 184)
 	}
 	d.syncBg()
 	d.syncOutline()
 
-	group("Offsets (px)", 436, 68)
+	// Temperature warning: the GPU temperature the temp value turns red at
+	tmpY := appY + boxH(rowH, 6, ctlH) + gap
+	group("Temperature warning", 8, tmpY, 300, boxH(0, 1, 26))
+	d.ctl("STATIC", "GPU", 0, 20, tmpY+groupPadT+4, 88, 20, 0)
+	d.tempEd = edit(112, tmpY+groupPadT, 60, idTemp)
+	setWinText(d.tempEd, strconv.Itoa(d.ov.cfg.TempWarn))
+	d.ctl("STATIC", "°C", 0, 180, tmpY+groupPadT+4, 40, 20, 0)
+
+	// Right column: Exclusions over Spacing
+	const listH = int32(220)
+	excY := int32(8)
+	group("Exclusions", 332, excY, 300, boxH(0, 1, listH)) // apps the overlay never shows on
+	treeStyle := uintptr(wsBorder | wsTabStop | tvsShowselAlways | tvsFullRowSelect)
+	d.exclList = d.ctl("SysTreeView32", "", treeStyle, 344, excY+groupPadT, 276, listH, int32(idList))
+	// TVS_CHECKBOXES goes on after creation and before populating, or the
+	// boxes can come up unchecked (the docs' timing note)
+	procSetWindowLongW.Call(d.exclList, gwlStyle, uintptr(wsChild|wsVisible|treeStyle|tvsCheckboxes))
+	procSendMessageW.Call(d.exclList, tvmSetIndent, 1, 0)
+	d.addApps = windowedApps()
+	for _, a := range d.addApps {
+		t, _ := syscall.UTF16PtrFromString(a.label)
+		ins := tvInsert{After: tviLast, Item: tvItem{Mask: tvifText, PszText: t}}
+		h, _, _ := procSendMessageW.Call(d.exclList, tvmInsertItemW, 0, uintptr(unsafe.Pointer(&ins)))
+		if h != 0 && d.ov.cfg.excludes(a.name) {
+			it := tvItem{Mask: tvifState | tvifHandle, HItem: h, State: tvStateChecked, StateMask: tvisStateImageMask}
+			procSendMessageW.Call(d.exclList, tvmSetItemW, 0, uintptr(unsafe.Pointer(&it)))
+		}
+	}
+
+	spcY := excY + boxH(0, 1, listH) + gap
+	group("Spacing", 332, spcY, 300, boxH(rowH, 3, ctlH)) // gaps around and between
+	for r, idx := range [3]int32{7, 8, 9} {               // Margin, Inner margin, Item spacing
+		d.comboAt(idx, spcY+groupPadT+rowH*int32(r), 344, 436, 184)
+	}
+
+	// Full width: Offsets, Metrics, Close
+	offY := max(tmpY+boxH(0, 1, 26), spcY+boxH(rowH, 3, ctlH)) + gap
+	group("Offsets (px)", 8, offY, 624, boxH(0, 1, 26))
 	ptrs := offPtrs(&d.ov.cfg)
 	for i := range offLabels {
-		x := int32(18 + i*94)
-		d.ctl("STATIC", offLabels[i], 0, x, 468, 48, 20, 0)
-		d.edits[i] = d.ctl("EDIT", "", wsBorder|wsTabStop|esNumber, x+48, 464, 44, 26, int32(idOff+i))
+		x := int32(18 + i*155)
+		d.ctl("STATIC", offLabels[i], 0, x, offY+groupPadT+4, 48, 20, 0)
+		d.edits[i] = edit(x+48, offY+groupPadT, 60, int32(idOff+i))
 		setWinText(d.edits[i], strconv.Itoa(int(*ptrs[i])))
 	}
 
-	group("Metrics", 512, 144)
+	metY := offY + boxH(0, 1, 26) + gap
+	group("Metrics", 8, metY, 624, boxH(23, 4, ctlH))
 	mptrs := d.ov.cfg.metricPtrs()
 	for i, label := range metricLabels {
-		x := int32(20 + (i/5)*192)
-		y := int32(538 + (i%5)*23)
-		d.checks[i] = d.ctl("BUTTON", label, bsAutocheckbox|wsTabStop, x, y, 184, 22, int32(idCheck+i))
+		x := int32(20 + (i/4)*204)
+		y := metY + groupPadT + int32(i%4)*23
+		d.checks[i] = d.ctl("BUTTON", label, bsAutocheckbox|wsTabStop, x, y, 190, ctlH, int32(idCheck+i))
 		if *mptrs[i] {
 			procSendMessageW.Call(d.checks[i], bmSetcheck, bstChecked, 0)
 		}
 	}
 
-	group("Auto-hide", 664, 184)
-	d.hideChk = d.ctl("BUTTON", "Hide when nothing is drawing frames", bsAutocheckbox|wsTabStop, 20, 692, 384, 22, idHide)
-	if d.ov.cfg.HideWhenIdle {
-		procSendMessageW.Call(d.hideChk, bmSetcheck, bstChecked, 0)
-	}
-	d.ctl("STATIC", "Exclude processes", 0, 20, 728, 100, 20, 0)
-	d.exclList = d.ctl("LISTBOX", "", lbsNotify|lbsMultipleSel|lbsOwnerDrawFixed|lbsHasStrings|wsBorder|wsVScroll|wsTabStop, 124, 724, 280, 116, int32(idList))
-	d.addApps = windowedApps()
-	for i, a := range d.addApps {
-		if d.ov.cfg.excludes(a.name) {
-			procSendMessageW.Call(d.exclList, lbSetsel, 1, uintptr(i))
-		}
-		t, _ := syscall.UTF16PtrFromString(a.label)
-		procSendMessageW.Call(d.exclList, lbAddstring, 0, uintptr(unsafe.Pointer(t)))
-	}
-
-	d.ctl("BUTTON", "Close", bsPushbutton|wsTabStop, 160, 856, 100, 30, idClose)
+	d.ctl("BUTTON", "Close", bsPushbutton|wsTabStop, 272, metY+boxH(23, 4, ctlH)+gap, 96, 30, idClose)
+	d.built = true // from here on, the check-list's notifications mean a real toggle
 }
 
-// drawExclItem: one row of the exclusion list — a checkbox (selection is
-// the excluded state: LB_SETSEL drives it, ODS_SELECTED reads it) next to
-// "name: window title".
-func (d *settingsDlg) drawExclItem(di *drawItem) {
-	hdc := di.Hdc
-	sel := di.ItemState&odsSelected != 0
-	brush := uintptr(colorWindow + 1) // window color (white), like the dialog background
-	text := uintptr(0)                // black
-	if sel {
-		brush = uintptr(colorHighlight + 1) // system color brush: the +1 pseudo-handle, never GetStockObject
-		text = 0x00FFFFFF
-	}
-	procFillRect.Call(hdc, uintptr(unsafe.Pointer(&di.Rc)), brush)
-	// checkbox: a fresh DC draws white-filled with a black border
-	box := int32(13)
-	cy := (di.Rc.Bottom + di.Rc.Top) / 2
-	l, t, r, b := di.Rc.Left+4, cy-box/2, di.Rc.Left+4+box, cy+box/2
-	procRectangle.Call(hdc, uintptr(l), uintptr(t), uintptr(r), uintptr(b))
-	if sel {
-		// an X, not a check: we are excluding, not approving
-		procMoveToEx.Call(hdc, uintptr(l+3), uintptr(t+3), 0)
-		procLineTo.Call(hdc, uintptr(r-3), uintptr(b-3))
-		procMoveToEx.Call(hdc, uintptr(r-3), uintptr(t+3), 0)
-		procLineTo.Call(hdc, uintptr(l+3), uintptr(b-3))
-	}
-	// text
-	var buf [128]uint16
-	if n, _, _ := procSendMessageW.Call(di.HwndItem, lbGettext, uintptr(di.ItemID), uintptr(unsafe.Pointer(&buf[0]))); n > 0 {
-		f, _, _ := procSendMessageW.Call(di.HwndItem, wmGetfont, 0, 0)
-		old, _, _ := procSelectObject.Call(hdc, f)
-		procSetBkMode.Call(hdc, 1) // TRANSPARENT
-		procSetTextColor.Call(hdc, text)
-		procTextOutW.Call(hdc, uintptr(di.Rc.Left+22), uintptr(di.Rc.Top+3), uintptr(unsafe.Pointer(&buf[0])), n)
-		procSelectObject.Call(hdc, old)
-	}
-}
-
-// combo creates the i-th combo row at y: label, options, current selection.
-func (d *settingsDlg) combo(i, y int32) {
+// comboAt creates combo row i at y: label at lx, combo at cx (cw wide).
+func (d *settingsDlg) comboAt(i, y, lx, cx, cw int32) {
 	def := &comboDefs[i]
-	d.ctl("STATIC", def.label, 0, 20, y+4, 96, 20, 0)
-	cb := d.ctl("COMBOBOX", "", cbsDropdownlist|wsTabStop|wsVScroll, 124, y, 272, 400, int32(idCombo+i))
+	d.ctl("STATIC", def.label, 0, lx, y+4, 88, 20, 0)
+	cb := d.ctl("COMBOBOX", "", cbsDropdownlist|wsTabStop|wsVScroll, cx, y, cw, 400, int32(idCombo+i))
 	d.combos[i] = cb
 	for _, o := range def.opts {
 		t, _ := syscall.UTF16PtrFromString(o)

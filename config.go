@@ -33,7 +33,13 @@ type Config struct {
 
 	HideWhenIdle   bool     `json:"hideWhenIdle"`   // hide while the focused app draws no frames
 	HideExclusions []string `json:"hideExclusions"` // exe names (no ".exe") the overlay never shows on
+	TempWarn       int      `json:"tempWarn"`       // GPU temperature (°C) the temp value turns red at
 }
+
+// Temperature warning range and default; n/a never alerts.
+const (
+	tempMin, tempMax, tempWarnDefault = 30, 120, 85
+)
 
 // Metrics: per-metric toggles (tray menu ▸ Metrics).
 type Metrics struct {
@@ -154,7 +160,7 @@ func (c *Config) textGray() int {
 }
 
 var defaultCfg = Config{Corner: 1, Margin: "none", Opacity: 180, FontSize: "sm", Orientation: "horizontal",
-	RefreshMs: 500, Hotkey: "CTRL+SHIFT+O", BgOpacity: 25, InnerMargin: "none", Spacing: "xs", TextColor: "White-grey 2", Outline: "sm",
+	RefreshMs: 500, Hotkey: "CTRL+SHIFT+O", BgOpacity: 25, InnerMargin: "none", Spacing: "xs", TextColor: "White-grey 2", Outline: "sm", TempWarn: tempWarnDefault,
 	Metrics: Metrics{Name: false, FPS: true, CPUPct: true, GPUPct: true, GPUTemp: true, VRAMPct: true, VRAMGB: true, RAMPct: true, RAMGB: true}}
 
 func configPath() string {
@@ -205,6 +211,7 @@ func (c *Config) normalize() {
 	if c.Monitor < 0 {
 		c.Monitor = 0
 	}
+	c.TempWarn = clampTemp(c.TempWarn)
 	c.HideExclusions = parseExclusions(strings.Join(c.HideExclusions, ";"))
 }
 
@@ -232,6 +239,11 @@ func parseExclusions(s string) []string {
 		}
 	}
 	return out
+}
+
+// clampTemp keeps a hand-edited warning inside 30-120 °C.
+func clampTemp(n int) int {
+	return min(max(n, tempMin), tempMax)
 }
 
 // excludes: is proc (exe name without .exe) in the hide-when-idle exclusion
