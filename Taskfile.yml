@@ -19,11 +19,17 @@ tasks:
       - go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o oph-cli.exe .
 
   check:
-    desc: gofmt (list pending) + go vet + go test (C struct layout on x64)
+    desc: gofmt (list pending) + go vet + go test + wsl whitespace
     cmds:
       - gofmt -l .
       - go vet ./...
       - go test ./...
+      - task: wsl
+
+  wsl:
+    desc: Whitespace rules (blank line after blocks, decls, expressions)
+    cmds:
+      - go run github.com/bombsimon/wsl/v5/cmd/wsl@v5.9.0 -default none -enable after-decl,after-block,after-defer,after-expr,after-go ./...
 
   run:
     desc: Build and launch the overlay

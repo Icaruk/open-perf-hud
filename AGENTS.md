@@ -9,7 +9,7 @@
   when the user closes it.
 - Build flags live in `Taskfile.yml` (`build` task). If a build flag ever needs
   to change, change it there, nowhere else.
-- Before committing: `task check` (gofmt + go vet + go test). All three clean.
+- Before committing: `task check` (gofmt + go vet + go test + wsl). All clean.
 
 ## Commits
 

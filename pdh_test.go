@@ -18,9 +18,11 @@ func TestGPUTemp(t *testing.T) {
 func TestPDHArray(t *testing.T) {
 	g := NewGPUMeter()
 	defer g.Close()
+
 	if g.hq == 0 {
 		t.Fatal("PDH query did not open")
 	}
+
 	procPdhCollectQueryData.Call(g.hq)
 	time.Sleep(300 * time.Millisecond)
 	procPdhCollectQueryData.Call(g.hq)
@@ -33,8 +35,10 @@ func TestPDHArray(t *testing.T) {
 
 	total := vramTotalGB()
 	t.Logf("vramTotalGB=%.2f LUIDs=%v", total, mainAdapterLUIDs)
+
 	used := g.VRAMUsedGB()
 	t.Logf("VRAMUsedGB=%.2f", used)
+
 	if total > 0 && used >= 0 && used > total+0.5 {
 		t.Errorf("VRAM used (%.2fGB) > total (%.2fGB): the LUID filter doesn't filter", used, total)
 	}

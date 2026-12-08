@@ -39,22 +39,26 @@ func ftou64(ft syscall.Filetime) uint64 {
 
 func (c *CPUMeter) Percent() float64 {
 	var idle, kern, user syscall.Filetime
+
 	r1, _, _ := procGetSystemTimes.Call(
 		uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&kern)), uintptr(unsafe.Pointer(&user)))
 	if r1 == 0 {
 		return 0
 	}
+
 	i, k, u := ftou64(idle), ftou64(kern), ftou64(user)
 	di, dk, du := i-c.prevIdle, k-c.prevKern, u-c.prevU
 	c.prevIdle, c.prevKern, c.prevU = i, k, u
 	if dk+du == 0 {
 		return 0
 	}
+
 	busy := (dk - di) + du // kernel time includes idle
 	pct := float64(busy) / float64(dk+du) * 100
 	if pct < 0 {
 		pct = 0
 	}
+
 	return pct
 }
 
@@ -71,11 +75,13 @@ type memoryStatusEx struct {
 
 func ramStats() (loadPct uint32, usedGB, totalGB float64) {
 	var ms memoryStatusEx
+
 	ms.Length = uint32(unsafe.Sizeof(ms))
 	r1, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&ms)))
 	if r1 == 0 {
 		return 0, 0, 0
 	}
+
 	total := float64(ms.TotalPhys) / (1 << 30)
 	used := total - float64(ms.AvailPhys)/(1<<30)
 	return ms.MemoryLoad, used, total
@@ -104,9 +110,11 @@ type GPUMeter struct {
 func NewGPUMeter() *GPUMeter {
 	g := &GPUMeter{}
 	var hq uintptr
+
 	if r1, _, _ := procPdhOpenQuery.Call(0, 0, uintptr(unsafe.Pointer(&hq))); r1 != 0 {
 		return g
 	}
+
 	g.hq = hq
 	for _, c := range []struct {
 		path string
@@ -117,9 +125,12 @@ func NewGPUMeter() *GPUMeter {
 	} {
 		p, _ := syscall.UTF16PtrFromString(c.path)
 		var hc uintptr
+
 		procPdhAddEnglishCounterW.Call(hq, uintptr(unsafe.Pointer(p)), 0, uintptr(unsafe.Pointer(&hc)))
+
 		*c.dst = hc // 0 on failure: that metric stays n/a
 	}
+
 	return g
 }
 
@@ -127,12 +138,15 @@ func (g *GPUMeter) Close() {
 	if g.hcEng != 0 {
 		procPdhRemoveCounter.Call(g.hcEng)
 	}
+
 	if g.hcMem != 0 {
 		procPdhRemoveCounter.Call(g.hcMem)
 	}
+
 	if g.hq != 0 {
 		procPdhCloseQuery.Call(g.hq)
 	}
+
 	g.hq, g.hcEng, g.hcMem = 0, 0, 0
 }
 
@@ -142,7 +156,9 @@ func (g *GPUMeter) sumCounter(hc uintptr, keep func(string) bool) (float64, bool
 	if hc == 0 {
 		return 0, false
 	}
+
 	var bufSize, itemCount uint32
+
 	// note: the DLL writes the size in the 3rd arg and the count in the 4th
 	// (verified empirically; the MSDN param names are misleading)
 	r1, _, _ := procPdhGetFormattedCounterArrayW.Call(
@@ -151,6 +167,7 @@ func (g *GPUMeter) sumCounter(hc uintptr, keep func(string) bool) (float64, bool
 	if r1 != pdhMoreData || bufSize == 0 {
 		return 0, false
 	}
+
 	buf := make([]byte, bufSize)
 	r1, _, _ = procPdhGetFormattedCounterArrayW.Call(
 		hc, pdhFmtDouble,
@@ -158,6 +175,7 @@ func (g *GPUMeter) sumCounter(hc uintptr, keep func(string) bool) (float64, bool
 	if r1 != 0 {
 		return 0, false
 	}
+
 	sum := 0.0
 	itemSize := unsafe.Sizeof(pdhFmtCounterValueItemW{})
 	for i := uint32(0); i < itemCount; i++ {
@@ -166,6 +184,7 @@ func (g *GPUMeter) sumCounter(hc uintptr, keep func(string) bool) (float64, bool
 			sum += item.FmtValue.Value
 		}
 	}
+
 	return sum, true
 }
 
@@ -174,24 +193,30 @@ func (g *GPUMeter) Percent() float64 {
 	if g.hq != 0 {
 		procPdhCollectQueryData.Call(g.hq)
 	}
+
 	// NVML (SM%, same as Steam/NVIDIA panel show) wins when present;
 	// the GPU Engine 3D counter consistently reads lower.
 	if d, ok := nvmlDev(); ok {
 		var u struct{ GPU, Mem uint32 } // nvmlUtilization_t
+
 		if r, _, _ := procNvUtil.Call(d, uintptr(unsafe.Pointer(&u))); r == 0 && u.GPU <= 100 {
 			g.lastGpu = float64(u.GPU)
 			return g.lastGpu
 		}
 	}
+
 	if g.hq == 0 {
 		return -1 // counter unavailable
 	}
+
 	if sum, ok := g.sumCounter(g.hcEng, nil); ok {
 		if sum > 100 {
 			sum = 100
 		}
+
 		g.lastGpu = sum
 	}
+
 	return g.lastGpu
 }
 
@@ -201,6 +226,7 @@ func (g *GPUMeter) VRAMUsedGB() float64 {
 	if g.hq == 0 {
 		return -1
 	}
+
 	if sum, ok := g.sumCounter(g.hcMem, func(name string) bool {
 		// PDH writes the LUID in uppercase hex ("luid_0x..._0x000139DB_phys_0")
 		name = strings.ToLower(name)
@@ -209,10 +235,12 @@ func (g *GPUMeter) VRAMUsedGB() float64 {
 				return true
 			}
 		}
+
 		return false
 	}); ok {
 		g.lastMem = sum / (1 << 30)
 	}
+
 	return g.lastMem
 }
 
@@ -234,7 +262,9 @@ func comCall(obj unsafe.Pointer, slot uintptr, args ...uintptr) uintptr {
 	vt := *(*unsafe.Pointer)(obj)
 	fp := *(*uintptr)(unsafe.Add(vt, int(slot*unsafe.Sizeof(uintptr(0)))))
 	var a [5]uintptr
+
 	copy(a[:], args)
+
 	r1, _, _ := syscall.Syscall6(fp, uintptr(len(args)+1), uintptr(obj), a[0], a[1], a[2], a[3], a[4])
 	return r1
 }
@@ -256,6 +286,7 @@ type adapterDesc struct {
 
 func parseAdapterDesc(buf []byte) (adapterDesc, bool) {
 	var d adapterDesc
+
 	read := func(off int) uintptr {
 		return *(*uintptr)(unsafe.Pointer(&buf[off]))
 	}
@@ -264,12 +295,14 @@ func parseAdapterDesc(buf []byte) (adapterDesc, bool) {
 	if *(*uint32)(unsafe.Pointer(&buf[256])) > 4 {
 		off = 272 // without Flags
 	}
+
 	if !plausible(read(off)) {
 		off = 552 - off // 272<->280: try the other layout
 		if !plausible(read(off)) {
 			return d, false
 		}
 	}
+
 	d.dedicated = read(off)
 	d.luidLow = *(*uint32)(unsafe.Pointer(&buf[off+24]))
 	d.luidHigh = *(*uint32)(unsafe.Pointer(&buf[off+28]))
@@ -282,23 +315,32 @@ func vramTotalGB() float64 {
 	if vramTotalCache >= 0 {
 		return vramTotalCache
 	}
+
 	var factory unsafe.Pointer
+
 	if r1, _, _ := procCreateDXGIFactory1.Call(
 		uintptr(unsafe.Pointer(&iidDXGIFactory1)), uintptr(unsafe.Pointer(&factory))); r1 != 0 {
 		vramTotalCache = 0
 		return 0
 	}
+
 	defer comCall(factory, 2) // Release
+
 	var best uintptr
+
 	for i := uintptr(0); ; i++ {
 		var adapter unsafe.Pointer
+
 		// vtable[12] = EnumAdapters1; 0x887A0002 DXGI_ERROR_NOT_FOUND breaks the loop
 		if comCall(factory, 12, i, uintptr(unsafe.Pointer(&adapter))) != 0 {
 			break
 		}
+
 		var buf [320]byte
+
 		comCall(adapter, 10, uintptr(unsafe.Pointer(&buf))) // vtable[10] = GetDesc1
 		comCall(adapter, 2)                                 // Release
+
 		d, ok := parseAdapterDesc(buf[:])
 		if ok && d.dedicated > best {
 			best = d.dedicated
@@ -310,6 +352,7 @@ func vramTotalGB() float64 {
 			}
 		}
 	}
+
 	vramTotalCache = float64(best) / (1 << 30)
 	return vramTotalCache
 }
@@ -323,11 +366,15 @@ func ForegroundProcess() (uint32, string) {
 	if hwnd == 0 {
 		return 0, ""
 	}
+
 	var pid uint32
+
 	windows.GetWindowThreadProcessId(hwnd, &pid)
+
 	if pid == 0 || pid == uint32(windows.GetCurrentProcessId()) {
 		return 0, ""
 	}
+
 	return pid, procName(pid)
 }
 
@@ -337,11 +384,13 @@ func procName(pid uint32) string {
 		return ""
 	}
 	defer windows.CloseHandle(h)
+
 	buf := make([]uint16, 260)
 	n := uint32(len(buf))
 	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
 		return ""
 	}
+
 	name := filepath.Base(windows.UTF16ToString(buf[:n]))
 	return strings.TrimSuffix(name, ".exe")
 }
@@ -374,35 +423,48 @@ var windowEnumProc = syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
 	if r1, _, _ := procIsWindowVisible.Call(hwnd); r1 == 0 {
 		return 1
 	}
+
 	if ex, _, _ := procGetWindowLongW.Call(hwnd, ^uintptr(19) /*GWL_EXSTYLE=-20*/); ex&wsExToolWindow != 0 {
 		return 1
 	}
+
 	var class [64]uint16
+
 	if n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&class[0])), 64); n > 0 {
 		switch windows.UTF16ToString(class[:n]) {
 		case "Progman", "WorkerW": // the desktop
 			return 1
 		}
 	}
+
 	var title [128]uint16
+
 	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&title[0])), 128)
 	if n == 0 {
 		return 1
 	}
+
 	var cloaked uint32
+
 	procDwmGetWindowAttr.Call(hwnd, dwmwaCloaked, uintptr(unsafe.Pointer(&cloaked)), 4)
+
 	if cloaked != 0 {
 		return 1
 	}
+
 	var pid uint32
+
 	windows.GetWindowThreadProcessId(windows.HWND(hwnd), &pid)
+
 	if pid == 0 || pid == uint32(windows.GetCurrentProcessId()) {
 		return 1
 	}
+
 	name := procName(pid)
 	if name == "" {
 		return 1
 	}
+
 	// our own exes under any name (open-perf-hud, the .exe~ backup, oph-cli
 	// …) are never exclusion candidates; the Win11 input panel is always
 	// "open" and never a choice
@@ -410,9 +472,11 @@ var windowEnumProc = syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
 	if strings.HasPrefix(ln, "open-perf-hud") || strings.HasPrefix(ln, "oph-cli") || ln == "textinputhost" {
 		return 1
 	}
+
 	if _, seen := enumApps[name]; !seen {
 		enumApps[name] = windows.UTF16ToString(title[:n])
 	}
+
 	return 1
 })
 
@@ -422,19 +486,24 @@ var windowEnumProc = syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
 func windowedApps() []appEntry {
 	enumApps = map[string]string{}
 	procEnumWindows.Call(windowEnumProc, 0)
+
 	names := make([]string, 0, len(enumApps))
 	for n := range enumApps {
 		names = append(names, n)
 	}
+
 	sort.Strings(names)
+
 	out := make([]appEntry, 0, len(names))
 	for _, n := range names {
 		t := []rune(enumApps[n])
 		if len(t) > 32 { // browser titles are endless
 			t = append(t[:32], '…')
 		}
+
 		out = append(out, appEntry{name: n, label: n + ": " + string(t)})
 	}
+
 	return out
 }
 
@@ -463,19 +532,25 @@ func hasModules(pid uint32, names ...string) bool {
 	if h == uintptr(^uintptr(0)) { // INVALID_HANDLE_VALUE
 		return false
 	}
+
 	defer windows.CloseHandle(windows.Handle(h))
+
 	want := make(map[string]bool, len(names))
 	for _, n := range names {
 		want[strings.ToLower(n)] = true
 	}
+
 	var me moduleEntry32W
+
 	me.Size = uint32(unsafe.Sizeof(me))
 	for r, _, _ := procModule32FirstW.Call(h, uintptr(unsafe.Pointer(&me))); r != 0; {
 		if want[strings.ToLower(windows.UTF16ToString(me.SzModule[:]))] {
 			return true
 		}
+
 		r, _, _ = procModule32NextW.Call(h, uintptr(unsafe.Pointer(&me)))
 	}
+
 	return false
 }
 
@@ -497,11 +572,14 @@ type apiCached struct {
 // DX12 — PresentMon-style module sniffing does).
 func apiLabel(pid uint32, cls provClass) string {
 	apiMu.Lock()
+
 	c, ok := apiCache[pid]
 	apiMu.Unlock()
+
 	if ok && c.cls == cls && time.Now().Before(c.expires) {
 		return c.label
 	}
+
 	label := "—"
 	switch cls {
 	case clsD3D9:
@@ -523,9 +601,12 @@ func apiLabel(pid uint32, cls provClass) string {
 			label = "OpenGL"
 		}
 	}
+
 	apiMu.Lock()
+
 	apiCache[pid] = apiCached{cls: cls, label: label, expires: time.Now().Add(10 * time.Second)}
 	apiMu.Unlock()
+
 	return label
 }
 
@@ -548,11 +629,13 @@ func nvmlDev() (uintptr, bool) {
 		nvmlTried = true
 		if r, _, _ := procNvInit.Call(); r == 0 {
 			var d uintptr
+
 			if r, _, _ := procNvDev.Call(0, uintptr(unsafe.Pointer(&d))); r == 0 {
 				nvmlDevice, nvmlOK = d, true
 			}
 		}
 	}
+
 	return nvmlDevice, nvmlOK
 }
 
@@ -562,10 +645,13 @@ func GPUTempC() float64 {
 	if !ok {
 		return -1
 	}
+
 	var t uint32
+
 	if r, _, _ := procNvTemp.Call(d, 0 /*NVML_TEMPERATURE_GPU*/, uintptr(unsafe.Pointer(&t))); r != 0 {
 		return -1
 	}
+
 	return float64(t)
 }
 
@@ -587,6 +673,7 @@ type Snapshot struct {
 
 func collectSnapshot(tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter) Snapshot {
 	var fps int
+
 	name, api := "", "—"
 	if tracker != nil {
 		if pid, pname := ForegroundProcess(); pid != 0 && pname != "" {
@@ -595,6 +682,7 @@ func collectSnapshot(tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter) Snapshot
 			api = apiLabel(pid, tracker.Class(pid))
 		}
 	}
+
 	ramLoad, ramUsed, ramTotal := ramStats()
 	gpuPct := gpu.Percent()
 	return Snapshot{
@@ -616,6 +704,7 @@ func fmtND(ok bool, f string, a ...any) string {
 	if !ok {
 		return "n/a"
 	}
+
 	return fmt.Sprintf(f, a...)
 }
 
@@ -623,6 +712,7 @@ func (s Snapshot) NameTxt() string {
 	if s.ProcName == "" {
 		return "—"
 	}
+
 	return s.ProcName
 }
 
@@ -630,6 +720,7 @@ func (s Snapshot) FPSTxt() string {
 	if s.ProcName == "" || s.FPS <= 0 {
 		return "  —"
 	}
+
 	return fmt.Sprintf("%3d", s.FPS)
 }
 
@@ -637,6 +728,7 @@ func (s Snapshot) APITxt() string {
 	if s.ProcName == "" {
 		return "—"
 	}
+
 	return s.API
 }
 

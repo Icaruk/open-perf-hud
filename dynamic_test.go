@@ -8,6 +8,7 @@ func TestAvgLuma(t *testing.T) {
 	if got := avgLuma([]byte{255, 0, 0, 255, 255, 0, 0, 255}); got != 29 { // pure blue
 		t.Fatalf("avgLuma(blue) = %d, want 29", got)
 	}
+
 	if got := avgLuma([]byte{0, 0, 255, 255}); got != 76 { // pure red
 		t.Fatalf("avgLuma(red) = %d, want 76 (BGRA order?)", got)
 	}

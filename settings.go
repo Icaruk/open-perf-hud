@@ -138,8 +138,10 @@ func monitorOpts() []string {
 		if m.DwFlags&1 != 0 { // MONITORINFOF_PRIMARY
 			s += " (primary)"
 		}
+
 		out = append(out, s)
 	}
+
 	return out
 }
 
@@ -149,6 +151,7 @@ func monitorCur(c *Config) int {
 	if c.Monitor > len(monitors()) { // no comboDefs ref: init cycle
 		return 0
 	}
+
 	return c.Monitor
 }
 
@@ -230,8 +233,10 @@ var (
 func openSettings(ov *overlay) {
 	if settingsInst != nil {
 		procSetForegroundWindow.Call(settingsInst.hwnd)
+
 		return
 	}
+
 	className, _ := syscall.UTF16PtrFromString("OpenPerfHudSettings")
 	if !settingsRegistered {
 		cursor, _, _ := procLoadCursorW.Call(0, idcArrow)
@@ -249,11 +254,14 @@ func openSettings(ov *overlay) {
 		if r1, _, _ := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r1 == 0 {
 			return
 		}
+
 		settingsRegistered = true
 	}
+
 	// client 640x695 (bottom = Close's bottom + groupPadB, see buildControls)
 	rc := rect{Right: 640, Bottom: 695}
 	procAdjustWindowRect.Call(uintptr(unsafe.Pointer(&rc)), wsOverlappedWindow, 0)
+
 	title, _ := syscall.UTF16PtrFromString("Open Perf HUD v" + version + " — Settings")
 	hwnd, _, _ := procCreateWindowExW.Call(0,
 		uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(title)),
@@ -264,6 +272,7 @@ func openSettings(ov *overlay) {
 	if hwnd == 0 {
 		return
 	}
+
 	d := &settingsDlg{ov: ov, hwnd: hwnd,
 		combos: make([]uintptr, len(comboDefs)),
 		edits:  make([]uintptr, len(offLabels)),
@@ -303,12 +312,14 @@ func settingsWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintp
 			if c := int32(h.Code); c == tvnSelChangingA || c == tvnSelChangingW {
 				return 1 // TRUE: veto the selection change
 			}
+
 			// the control has already toggled the box by the time it
 			// notifies; just read the new state
 			if settingsInst != nil && settingsInst.built {
 				settingsInst.syncExclusions()
 			}
 		}
+
 	case wmCtlcolorstatic: // labels and group boxes: paint their text on white
 		brush, _, _ := procGetStockObject.Call(whiteBrush)
 		return brush
@@ -317,8 +328,10 @@ func settingsWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintp
 			d.syncExclusions() // a last toggle whose notification we may have missed
 			procDeleteObject.Call(d.font)
 		}
+
 		settingsInst = nil // no PostQuitMessage: the overlay keeps running
 	}
+
 	ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(message), wParam, lParam)
 	return ret
 }
@@ -335,11 +348,14 @@ func (d *settingsDlg) command(wParam uintptr) {
 		if int(sel) < 0 {
 			return
 		}
+
 		comboDefs[i].set(ov, int(sel))
+
 		if i == idxTextColor {
 			d.syncBg()
 			d.syncOutline()
 		}
+
 		ov.cfgChanged()
 	case code == enChange && id >= idOff && id < idOff+uintptr(len(offLabels)):
 		i := int(id - idOff)
@@ -378,6 +394,7 @@ func (d *settingsDlg) command(wParam uintptr) {
 // re-offered.
 func (d *settingsDlg) syncExclusions() {
 	var selected, offered []string
+
 	h, _, _ := procSendMessageW.Call(d.exclList, tvmGetNextItem, tvgnRoot, 0)
 	for i := 0; h != 0 && i < len(d.addApps); i++ { // items are in addApps order
 		offered = append(offered, d.addApps[i].name)
@@ -386,8 +403,10 @@ func (d *settingsDlg) syncExclusions() {
 		if r != 0 && it.State&tvisStateImageMask == tvStateChecked {
 			selected = append(selected, d.addApps[i].name)
 		}
+
 		h, _, _ = procSendMessageW.Call(d.exclList, tvmGetNextItem, tvgnNext, h)
 	}
+
 	d.ov.cfg.HideExclusions = mergeExclusions(selected, d.ov.cfg.HideExclusions, offered)
 	d.ov.cfgChanged()
 }
@@ -402,11 +421,14 @@ func (d *settingsDlg) syncBg() {
 		enable = 0
 		d.ov.cfg.BgOpacity = 0
 	}
+
 	procEnableWindow.Call(d.combos[idxBg], enable)
+
 	sel := uintptr(comboDefs[idxBg].cur(&d.ov.cfg))
 	if dyn {
 		sel = 0
 	}
+
 	procSendMessageW.Call(d.combos[idxBg], cbSetcursel, sel, 0)
 }
 
@@ -422,6 +444,7 @@ func (d *settingsDlg) syncOutline() {
 		d.ov.cfg.Outline = "none"
 		sel = 0
 	}
+
 	procEnableWindow.Call(d.combos[idxOutline], enable)
 	procSendMessageW.Call(d.combos[idxOutline], cbSetcursel, sel, 0)
 }
@@ -440,6 +463,7 @@ func (d *settingsDlg) buildControls() {
 		groupPadB = int32(14) // last control → box bottom
 		gap       = int32(8)  // between boxes
 	)
+
 	boxH := func(pitch, rows, ctl int32) int32 {
 		return groupPadT + (rows-1)*pitch + ctl + groupPadB
 	}
@@ -456,6 +480,7 @@ func (d *settingsDlg) buildControls() {
 	visY := int32(8)
 	group("Visibility", 8, visY, 300, boxH(rowH, 2, ctlH)) // where and when the overlay shows
 	d.comboAt(1, visY+groupPadT, 20, 112, 184)             // Monitor
+
 	d.hideChk = d.ctl("BUTTON", "Hide when nothing is drawing frames", bsAutocheckbox|wsTabStop, 20, visY+groupPadT+rowH, 272, ctlH, idHide)
 	if d.ov.cfg.HideWhenIdle {
 		procSendMessageW.Call(d.hideChk, bmSetcheck, bstChecked, 0)
@@ -463,9 +488,11 @@ func (d *settingsDlg) buildControls() {
 
 	appY := visY + boxH(rowH, 2, ctlH) + gap
 	group("Appearance", 8, appY, 300, boxH(rowH, 6, ctlH)) // size, colors and position of the box
-	for r, idx := range [6]int32{0, 2, 3, 4, 5, 6} {       // Position, Text size, Text color, Outline, Background, Layout
+
+	for r, idx := range [6]int32{0, 2, 3, 4, 5, 6} { // Position, Text size, Text color, Outline, Background, Layout
 		d.comboAt(idx, appY+groupPadT+rowH*int32(r), 20, 112, 184)
 	}
+
 	d.syncBg()
 	d.syncOutline()
 
@@ -473,20 +500,24 @@ func (d *settingsDlg) buildControls() {
 	tmpY := appY + boxH(rowH, 6, ctlH) + gap
 	group("Temperature warning", 8, tmpY, 300, boxH(0, 1, 26))
 	d.ctl("STATIC", "GPU", 0, 20, tmpY+groupPadT+4, 88, 20, 0)
+
 	d.tempEd = edit(112, tmpY+groupPadT, 60, idTemp)
 	setWinText(d.tempEd, strconv.Itoa(d.ov.cfg.TempWarn))
 	d.ctl("STATIC", "°C", 0, 180, tmpY+groupPadT+4, 40, 20, 0)
 
 	// Right column: Exclusions over Spacing
 	const listH = int32(220)
+
 	excY := int32(8)
 	group("Exclusions", 332, excY, 300, boxH(0, 1, listH)) // apps the overlay never shows on
+
 	treeStyle := uintptr(wsBorder | wsTabStop | tvsShowselAlways | tvsFullRowSelect)
 	d.exclList = d.ctl("SysTreeView32", "", treeStyle, 344, excY+groupPadT, 276, listH, int32(idList))
 	// TVS_CHECKBOXES goes on after creation and before populating, or the
 	// boxes can come up unchecked (the docs' timing note)
 	procSetWindowLongW.Call(d.exclList, gwlStyle, uintptr(wsChild|wsVisible|treeStyle|tvsCheckboxes))
 	procSendMessageW.Call(d.exclList, tvmSetIndent, 1, 0)
+
 	d.addApps = windowedApps()
 	for _, a := range d.addApps {
 		t, _ := syscall.UTF16PtrFromString(a.label)
@@ -500,23 +531,27 @@ func (d *settingsDlg) buildControls() {
 
 	spcY := excY + boxH(0, 1, listH) + gap
 	group("Spacing", 332, spcY, 300, boxH(rowH, 3, ctlH)) // gaps around and between
-	for r, idx := range [3]int32{7, 8, 9} {               // Margin, Inner margin, Item spacing
+
+	for r, idx := range [3]int32{7, 8, 9} { // Margin, Inner margin, Item spacing
 		d.comboAt(idx, spcY+groupPadT+rowH*int32(r), 344, 436, 184)
 	}
 
 	// Full width: Offsets, Metrics, Close
 	offY := max(tmpY+boxH(0, 1, 26), spcY+boxH(rowH, 3, ctlH)) + gap
 	group("Offsets (px)", 8, offY, 624, boxH(0, 1, 26))
+
 	ptrs := offPtrs(&d.ov.cfg)
 	for i := range offLabels {
 		x := int32(18 + i*155)
 		d.ctl("STATIC", offLabels[i], 0, x, offY+groupPadT+4, 48, 20, 0)
+
 		d.edits[i] = edit(x+48, offY+groupPadT, 60, int32(idOff+i))
 		setWinText(d.edits[i], strconv.Itoa(int(*ptrs[i])))
 	}
 
 	metY := offY + boxH(0, 1, 26) + gap
 	group("Metrics", 8, metY, 624, boxH(23, 4, ctlH))
+
 	mptrs := d.ov.cfg.metricPtrs()
 	for i, label := range metricLabels {
 		x := int32(20 + (i/4)*204)
@@ -528,6 +563,7 @@ func (d *settingsDlg) buildControls() {
 	}
 
 	d.ctl("BUTTON", "Close", bsPushbutton|wsTabStop, 272, metY+boxH(23, 4, ctlH)+gap, 96, 30, idClose)
+
 	d.built = true // from here on, the check-list's notifications mean a real toggle
 }
 
@@ -535,12 +571,14 @@ func (d *settingsDlg) buildControls() {
 func (d *settingsDlg) comboAt(i, y, lx, cx, cw int32) {
 	def := &comboDefs[i]
 	d.ctl("STATIC", def.label, 0, lx, y+4, 88, 20, 0)
+
 	cb := d.ctl("COMBOBOX", "", cbsDropdownlist|wsTabStop|wsVScroll, cx, y, cw, 400, int32(idCombo+i))
 	d.combos[i] = cb
 	for _, o := range def.opts {
 		t, _ := syscall.UTF16PtrFromString(o)
 		procSendMessageW.Call(cb, cbAddstring, 0, uintptr(unsafe.Pointer(t)))
 	}
+
 	procSendMessageW.Call(cb, cbSetcursel, uintptr(def.cur(&d.ov.cfg)), 0)
 }
 
@@ -553,6 +591,7 @@ func (d *settingsDlg) ctl(class, text string, style uintptr, x, y, w, h, id int3
 	if hwnd != 0 {
 		procSendMessageW.Call(hwnd, wmSetfont, d.font, 1)
 	}
+
 	return hwnd
 }
 
@@ -570,6 +609,7 @@ func atoiOr0(s string) int {
 // winText: current text of a control (512: the exclusion list is free text).
 func winText(hwnd uintptr) string {
 	var buf [512]uint16
+
 	n, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
 	return windows.UTF16ToString(buf[:n])
 }

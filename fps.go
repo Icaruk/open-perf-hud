@@ -39,6 +39,7 @@ var dxgKrnlGUID = func() (g etw.GUID) {
 	if err != nil {
 		panic(err) // constant string, can only fail if typoed at compile time
 	}
+
 	return *p
 }()
 
@@ -48,6 +49,7 @@ var d3d9GUID = func() (g etw.GUID) {
 	if err != nil {
 		panic(err) // constant string, can only fail if typoed at compile time
 	}
+
 	return *p
 }()
 
@@ -95,26 +97,32 @@ type FPSTracker struct {
 func (t *FPSTracker) add(pid uint32, ts time.Time, cls provClass) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
 	if cls > t.cls[pid] {
 		t.cls[pid] = cls
 	}
+
 	kernel := cls == clsKernel
 	if kernel {
 		if ts.Sub(t.lastR[pid]) < runtimeGate {
 			return // runtime stream alive: mirror or DWM noise, ignore
 		}
+
 		if ts.Sub(t.lastK[pid]) < 2*time.Millisecond {
 			return // kernel-only burst
 		}
+
 		t.lastK[pid] = ts
 	} else {
 		t.lastR[pid] = ts
 	}
+
 	ev := append(t.events[pid], ts)
 	cut := 0
 	for cut < len(ev) && ts.Sub(ev[cut]) > time.Second {
 		cut++
 	}
+
 	t.events[pid] = ev[cut:]
 	// ponytail: cleanup by size, enough for long sessions
 	if len(t.events) > 256 {
@@ -134,15 +142,18 @@ func (t *FPSTracker) FPS(pid uint32) int {
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
 	ev := t.events[pid]
 	cut := 0
 	for cut < len(ev) && now.Sub(ev[cut]) > time.Second {
 		cut++
 	}
+
 	ev = ev[cut:]
 	if cut > 0 {
 		t.events[pid] = ev
 	}
+
 	return len(ev)
 }
 
@@ -150,6 +161,7 @@ func (t *FPSTracker) FPS(pid uint32) int {
 func (t *FPSTracker) Class(pid uint32) provClass {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
 	return t.cls[pid]
 }
 
@@ -158,6 +170,7 @@ func presentProvider(guidStr string, kw uint64, ids ...uint16) (etw.Provider, er
 	if err != nil {
 		return etw.Provider{}, fmt.Errorf("GUID %s: %w", guidStr, err)
 	}
+
 	p := etw.Provider{
 		GUID:            *g,
 		Name:            guidStr,
@@ -167,6 +180,7 @@ func presentProvider(guidStr string, kw uint64, ids ...uint16) (etw.Provider, er
 	if len(ids) > 0 {
 		p.Filters = append(p.Filters, etw.NewEventIDFilter(true, ids...))
 	}
+
 	return p, nil
 }
 
@@ -185,17 +199,21 @@ var providerDefs = []struct {
 
 func providers(filtered bool) ([]etw.Provider, error) {
 	var out []etw.Provider
+
 	for _, d := range providerDefs {
 		ids := d.ids
 		if !filtered {
 			ids = nil
 		}
+
 		p, err := presentProvider(d.guid, d.kw, ids...)
 		if err != nil {
 			return nil, err
 		}
+
 		out = append(out, p)
 	}
+
 	return out, nil
 }
 
@@ -213,6 +231,7 @@ func StartFPS(ctx context.Context) (*FPSTracker, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+
 	s := etw.NewRealTimeSession("OpenPerfHudFPS")
 	// Default buffers lose events when a game presents in bursts; 32/64 removes
 	// that loss class (LostEvents is printed by --probe).
@@ -227,6 +246,7 @@ func StartFPS(ctx context.Context) (*FPSTracker, func(), error) {
 
 	c := etw.NewConsumer(ctx)
 	c.FromSessions(s)
+
 	c.EventRecordCallback = func(er *etw.EventRecord) bool {
 		switch er.EventHeader.ProviderId {
 		case dxgKrnlGUID:
@@ -236,6 +256,7 @@ func StartFPS(ctx context.Context) (*FPSTracker, func(), error) {
 		default:
 			tracker.add(er.EventHeader.ProcessId, er.Timestamp(), clsDXGI)
 		}
+
 		return false
 	}
 	if err := c.Start(); err != nil {
@@ -257,47 +278,59 @@ func runProbe(d time.Duration) {
 	defer cancel()
 
 	var mu sync.Mutex
+
 	hist := make(map[string]map[uint16]int)
 
 	provs, err := providers(false)
 	if err != nil {
 		fmt.Println("error:", err)
+
 		return
 	}
+
 	s := etw.NewRealTimeSession("OpenPerfHudProbe")
 	for _, prov := range provs {
 		if err := s.EnableProvider(prov); err != nil {
 			fmt.Printf("ETW error (not admin?): %v\n", err)
+
 			return
 		}
 	}
 
 	c := etw.NewConsumer(ctx)
 	c.FromSessions(s)
+
 	shortNames := map[etw.GUID]string{}
 	for _, p := range providerDefs {
 		g, _ := etw.ParseGUID(p.guid)
 		shortNames[*g] = p.name
 	}
+
 	c.EventRecordCallback = func(er *etw.EventRecord) bool {
 		mu.Lock()
+
 		name := shortNames[er.EventHeader.ProviderId]
 		if name == "" {
 			name = er.EventHeader.ProviderId.StringU()
 		}
+
 		m := hist[name]
 		if m == nil {
 			m = make(map[uint16]int)
 			hist[name] = m
 		}
+
 		m[er.EventHeader.EventDescriptor.Id]++
 		mu.Unlock()
+
 		return false
 	}
 	if err := c.Start(); err != nil {
 		fmt.Println("consumer error:", err)
+
 		return
 	}
+
 	defer c.Stop()
 	defer s.Stop()
 
@@ -306,31 +339,41 @@ func runProbe(d time.Duration) {
 
 	mu.Lock()
 	defer mu.Unlock()
+
 	// Diagnostics: lost events point at buffer loss (fix: more buffers); the
 	// 0x2B rate ≈ real FPS with the game in focus, to compare against the HUD.
 	lost, buf := c.LostEvents.Load(), uint64(0)
 	if tr, ok := c.GetTrace(s.TraceName()); ok {
 		buf = tr.RTLostBuffer.Load()
 	}
+
 	fmt.Printf("\nLost events: %d (lost buffers: %d)\n", lost, buf)
 	fmt.Printf("DXGI Present_Stop (0x2B): %.1f/s (≈FPS if the game is in focus)\n",
 		float64(hist["DXGI"][dxgiPresentStop])/d.Seconds())
+
 	if len(hist) == 0 {
 		fmt.Println("0 events. Did you run as admin? Is anything presenting frames?")
+
 		return
 	}
+
 	names := make([]string, 0, len(hist))
 	for n := range hist {
 		names = append(names, n)
 	}
+
 	sort.Strings(names)
+
 	for _, n := range names {
 		fmt.Println("\nProvider:", n)
+
 		ids := make([]int, 0, len(hist[n]))
 		for id := range hist[n] {
 			ids = append(ids, int(id))
 		}
+
 		sort.Ints(ids)
+
 		for _, id := range ids {
 			fmt.Printf("  Id 0x%04X (%5d): %d events  %s\n", id, id, hist[n][uint16(id)], probeLabels[n][uint16(id)])
 		}

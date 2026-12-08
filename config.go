@@ -87,6 +87,7 @@ func orientationOf(val string) orientation {
 			return o
 		}
 	}
+
 	return orientations[0]
 }
 
@@ -94,6 +95,7 @@ var bgPcts = func() (out []int) {
 	for p := range 21 { // 0, 5, 10 … 100 (steps of 5)
 		out = append(out, p*5)
 	}
+
 	return
 }()
 
@@ -102,6 +104,7 @@ var bgLabels = func() (out []string) {
 	for _, p := range bgPcts {
 		out = append(out, fmt.Sprintf("%d%%", p))
 	}
+
 	return out
 }()
 
@@ -118,17 +121,21 @@ type offset int
 
 func (o *offset) UnmarshalJSON(b []byte) error {
 	var n int
+
 	if json.Unmarshal(b, &n) == nil {
 		*o = offset(n)
 		return nil
 	}
+
 	var s string
+
 	if json.Unmarshal(b, &s) == nil && s != "none" {
 		if n, err := strconv.Atoi(s); err == nil {
 			*o = offset(n)
 			return nil
 		}
 	}
+
 	*o = 0 // "none", empty or garbage
 	return nil
 }
@@ -156,6 +163,7 @@ func (c *Config) textGray() int {
 	if c.TextColor == "Dynamic" {
 		return colorGray["White-grey 2"]
 	}
+
 	return colorGray[c.TextColor]
 }
 
@@ -169,6 +177,7 @@ func configPath() string {
 	if err != nil {
 		return "config.json"
 	}
+
 	return filepath.Join(filepath.Dir(exe), "config.json")
 }
 
@@ -178,7 +187,9 @@ func LoadConfig() Config {
 	if err == nil {
 		_ = json.Unmarshal(b, &cfg)
 	}
+
 	cfg.normalize()
+
 	return cfg
 }
 
@@ -187,31 +198,39 @@ func (c *Config) normalize() {
 	if c.RefreshMs < 100 {
 		c.RefreshMs = defaultCfg.RefreshMs
 	}
+
 	// out-of-range corner would panic in the settings dialog (cornerNames[Corner])
 	if c.Corner < 0 || c.Corner > 3 {
 		c.Corner = defaultCfg.Corner
 	}
+
 	c.BgOpacity = snapBg(c.BgOpacity)
 	if orientationOf(c.Orientation).val != c.Orientation {
 		c.Orientation = defaultCfg.Orientation
 	}
+
 	fixStr(&c.FontSize, fontPx, defaultCfg.FontSize)
 	fixStr(&c.Outline, outlinePx, defaultCfg.Outline)
 	fixStr(&c.Margin, marginPx, defaultCfg.Margin)
 	fixStr(&c.InnerMargin, marginPx, defaultCfg.InnerMargin)
 	fixStr(&c.Spacing, spacingPx, defaultCfg.Spacing)
+
 	if !slices.Contains(colorOpts, c.TextColor) {
 		c.TextColor = defaultCfg.TextColor
 	}
+
 	if c.TextColor == "Dynamic" {
 		c.BgOpacity = 0 // sampleGray needs the real background visible
 	}
+
 	for _, f := range []*offset{&c.OffLeft, &c.OffRight, &c.OffTop, &c.OffBottom} {
 		*f = clampOffset(*f)
 	}
+
 	if c.Monitor < 0 {
 		c.Monitor = 0
 	}
+
 	c.TempWarn = clampTemp(c.TempWarn)
 	c.HideExclusions = parseExclusions(strings.Join(c.HideExclusions, ";"))
 }
@@ -227,18 +246,22 @@ func fixStr(dst *string, valid map[string]int, def string) {
 // dropped, ".exe" stripped (any case), deduped case-insensitively.
 func parseExclusions(s string) []string {
 	var out []string
+
 	for p := range strings.SplitSeq(s, ";") {
 		p = strings.TrimSpace(p)
 		if len(p) > 4 && strings.EqualFold(p[len(p)-4:], ".exe") {
 			p = p[:len(p)-4]
 		}
+
 		if p == "" {
 			continue
 		}
+
 		if !slices.ContainsFunc(out, func(x string) bool { return strings.EqualFold(x, p) }) {
 			out = append(out, p)
 		}
 	}
+
 	return out
 }
 
@@ -258,6 +281,7 @@ func (c *Config) excludes(proc string) bool {
 // survive until re-offered), deduped case-insensitively.
 func mergeExclusions(selected, prev, offered []string) []string {
 	var out []string
+
 	seen := map[string]bool{}
 	add := func(n string) {
 		ln := strings.ToLower(n)
@@ -269,6 +293,7 @@ func mergeExclusions(selected, prev, offered []string) []string {
 	for _, n := range selected {
 		add(n)
 	}
+
 	for _, n := range prev {
 		off := false
 		for _, o := range offered {
@@ -277,10 +302,12 @@ func mergeExclusions(selected, prev, offered []string) []string {
 				break
 			}
 		}
+
 		if !off {
 			add(n)
 		}
 	}
+
 	return out
 }
 

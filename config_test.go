@@ -21,16 +21,20 @@ func TestOffsetUnmarshal(t *testing.T) {
 		{`"abc"`, 0},
 	} {
 		var o offset
+
 		if err := json.Unmarshal([]byte(c.json), &o); err != nil || o != c.want {
 			t.Errorf("Unmarshal(%s) = %d, %v; want %d", c.json, o, err, c.want)
 		}
 	}
+
 	// full Config wiring; clamping to 9999 is normalize's job, not the unmarshal's
 	var cfg Config
+
 	err := json.Unmarshal([]byte(`{"offsetLeft":"36","offsetRight":"none","offsetTop":7,"offsetBottom":"12000"}`), &cfg)
 	if err != nil || cfg.OffLeft != 36 || cfg.OffRight != 0 || cfg.OffTop != 7 || cfg.OffBottom != 12000 {
 		t.Fatalf("Config offsets = %d %d %d %d (%v)", cfg.OffLeft, cfg.OffRight, cfg.OffTop, cfg.OffBottom, err)
 	}
+
 	// and back out: saving writes numbers
 	out, err := json.Marshal(cfg.OffLeft)
 	if err != nil || string(out) != "36" {
@@ -58,9 +62,11 @@ func TestNormalize(t *testing.T) {
 	cfg.OffLeft = -5
 	cfg.OffBottom = 12000
 	cfg.normalize()
+
 	if cfg.BgOpacity != 35 {
 		t.Errorf("bgOpacity = %d, want 35", cfg.BgOpacity)
 	}
+
 	if cfg.OffLeft != 0 || cfg.OffBottom != 9999 {
 		t.Errorf("offsets = %d/%d, want 0/9999", cfg.OffLeft, cfg.OffBottom)
 	}
@@ -69,6 +75,7 @@ func TestNormalize(t *testing.T) {
 	cfg.TextColor = "Dynamic"
 	cfg.BgOpacity = 40
 	cfg.normalize()
+
 	if cfg.BgOpacity != 0 {
 		t.Errorf("Dynamic bgOpacity = %d, want 0", cfg.BgOpacity)
 	}
@@ -78,9 +85,11 @@ func TestNormalize(t *testing.T) {
 	cfg.Monitor = -3
 	cfg.HideExclusions = []string{" Code.exe ", "code", ""}
 	cfg.normalize()
+
 	if cfg.Monitor != 0 {
 		t.Errorf("monitor = %d, want 0", cfg.Monitor)
 	}
+
 	if !slices.Equal(cfg.HideExclusions, []string{"Code"}) {
 		t.Errorf("hideExclusions = %q, want [Code]", cfg.HideExclusions)
 	}
@@ -91,6 +100,7 @@ func TestNormalize(t *testing.T) {
 			t.Errorf("clampTemp(%d) = %d, want %d", c.in, got, c.want)
 		}
 	}
+
 	if defaultCfg.TempWarn != 85 {
 		t.Errorf("default tempWarn = %d, want 85", defaultCfg.TempWarn)
 	}
@@ -102,6 +112,7 @@ func TestParseExclusions(t *testing.T) {
 	if got := parseExclusions(" Code.exe ; steam; ; CODE "); !slices.Equal(got, []string{"Code", "steam"}) {
 		t.Errorf("parseExclusions = %q, want [Code steam]", got)
 	}
+
 	if got := parseExclusions("  ; "); got != nil {
 		t.Errorf("parseExclusions(spaces) = %q, want nil", got)
 	}
@@ -131,10 +142,12 @@ func TestTextGray(t *testing.T) {
 	if g := cfg.textGray(); g != 198 {
 		t.Errorf("textGray(default) = %d, want 198", g)
 	}
+
 	cfg.TextColor = "Dynamic"
 	if g := cfg.textGray(); g != 198 { // base/fallback gray of Dynamic
 		t.Errorf("textGray(Dynamic) = %d, want 198", g)
 	}
+
 	cfg.TextColor = "White"
 	if g := cfg.textGray(); g != 255 {
 		t.Errorf("textGray(White) = %d, want 255", g)

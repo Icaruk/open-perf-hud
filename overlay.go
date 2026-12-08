@@ -273,13 +273,16 @@ func restartRunning() bool {
 	if hwnd == 0 {
 		return false
 	}
+
 	procPostMessageW.Call(hwnd, wmClose, 0, 0)
+
 	return true
 }
 
 // runOverlay creates window, tray and hotkey and runs the message loop. Blocks.
 func runOverlay(cfg Config, tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter, fpsCleanup func(), openSettingsOnStart bool) error {
 	runtime.LockOSThread()
+
 	defer runtime.UnlockOSThread()
 
 	ov := &overlay{cfg: cfg, tracker: tracker, cpu: cpu, gpu: gpu, cleanup: fpsCleanup, visible: true}
@@ -308,6 +311,7 @@ func runOverlay(cfg Config, tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter, f
 	if hwnd == 0 {
 		return fmt.Errorf("CreateWindowExW failed")
 	}
+
 	ov.hwnd = hwnd
 
 	ov.memDC, _, _ = procCreateCompatDC.Call(0)
@@ -315,6 +319,7 @@ func runOverlay(cfg Config, tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter, f
 	ov.position()
 	procShowWindow.Call(hwnd, swShowNoActivate)
 	ov.addTray()
+
 	if openSettingsOnStart {
 		openSettings(ov)
 	}
@@ -322,17 +327,21 @@ func runOverlay(cfg Config, tracker *FPSTracker, cpu *CPUMeter, gpu *GPUMeter, f
 	if mods, vk, err := parseHotkey(cfg.Hotkey); err == nil {
 		procRegisterHotKey.Call(hwnd, idHotkey, uintptr(mods), uintptr(vk))
 	}
+
 	procSetTimer.Call(hwnd, idTimer, uintptr(cfg.RefreshMs), 0)
 
 	var m msg
+
 	for {
 		r1, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
 		if r1 == 0 || r1 == ^uintptr(0) { // WM_QUIT or error
 			break
 		}
+
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
+
 	return nil
 }
 
@@ -348,6 +357,7 @@ func (ov *overlay) wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr)
 
 	case wmPaint:
 		var ps paintStruct
+
 		procBeginPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
 		procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps))) // real painting goes through UpdateLayeredWindow
 
@@ -357,6 +367,7 @@ func (ov *overlay) wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr)
 				if cmd := ov.trackMenu(menu); cmd != 0 {
 					ov.handleMenu(cmd)
 				}
+
 				procDestroyMenu.Call(menu)
 			}
 		}
@@ -370,11 +381,14 @@ func (ov *overlay) wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr)
 		procShellNotifyIconW.Call(1, uintptr(unsafe.Pointer(&nid))) // NIM_DELETE
 		procKillTimer.Call(hwnd, idTimer)
 		procUnregisterHotKey.Call(hwnd, idHotkey)
+
 		if ov.cleanup != nil {
 			ov.cleanup()
 		}
+
 		procPostQuitMessage.Call(0)
 	}
+
 	ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(message), wParam, lParam)
 	return ret
 }
@@ -403,30 +417,38 @@ func (ov *overlay) lines() [][]seg {
 		title, val string
 		alert      bool
 	}
+
 	var its []item
 
 	if m.Name {
 		its = append(its, item{val: s.NameTxt()})
 	}
+
 	if m.FPS {
 		its = append(its, item{title: "FPS", val: s.FPSTxt()})
 	}
+
 	if m.API {
 		its = append(its, item{title: "API", val: s.APITxt()})
 	}
+
 	if m.CPUPct {
 		its = append(its, item{title: "CPU", val: fmt.Sprintf("%.0f%%", s.CPU), alert: s.CPU >= alertCPUPct})
 	}
+
 	if m.GPUPct {
 		// GPU -1 = n/a: never alerts
 		its = append(its, item{title: "GPU", val: s.GPUTxt(), alert: s.GPU >= alertGPUPct})
 	}
+
 	if m.GPUTemp {
 		// -1 (n/a) never alerts: it is below any threshold
 		its = append(its, item{title: "GPU", val: s.TempTxt(), alert: s.GPUTemp >= float64(ov.cfg.TempWarn)})
 	}
+
 	if m.VRAMPct || m.VRAMGB {
 		var parts []string
+
 		if m.VRAMPct {
 			if s.VRAMUsed >= 0 && s.VRAMTotal > 0 {
 				parts = append(parts, fmt.Sprintf("%.0f%%", s.VRAMUsed/s.VRAMTotal*100))
@@ -434,21 +456,27 @@ func (ov *overlay) lines() [][]seg {
 				parts = append(parts, "n/a")
 			}
 		}
+
 		if m.VRAMGB {
 			parts = append(parts, s.VRAMTxt())
 		}
+
 		// epsilon: 7.6/8 GB is 94.999…% in float and must count as 95%
 		alert := s.VRAMUsed >= 0 && s.VRAMTotal > 0 && s.VRAMUsed/s.VRAMTotal >= alertVRAMFrac-1e-9
 		its = append(its, item{title: "VRAM", val: strings.Join(parts, " "), alert: alert})
 	}
+
 	if m.RAMPct || m.RAMGB {
 		var parts []string
+
 		if m.RAMPct {
 			parts = append(parts, fmt.Sprintf("%.0f%%", float64(s.RAMLoad)))
 		}
+
 		if m.RAMGB {
 			parts = append(parts, s.RAMTxt())
 		}
+
 		its = append(its, item{title: "RAM", val: strings.Join(parts, " "), alert: s.RAMLoad >= alertRAMLoad})
 	}
 
@@ -460,14 +488,17 @@ func (ov *overlay) lines() [][]seg {
 		if its[i].title == prev {
 			its[i].title = ""
 		}
+
 		if its[i].title != "" {
 			prev = its[i].title
 		}
 	}
+
 	segOf := func(it item) []seg {
 		if it.title == "" {
 			return []seg{{s: it.val, alert: it.alert}}
 		}
+
 		return []seg{{s: it.title, bold: true}, {s: " " + it.val, alert: it.alert}}
 	}
 	if ov.cfg.Orientation == "horizontal" {
@@ -477,24 +508,32 @@ func (ov *overlay) lines() [][]seg {
 		if g > 0 {
 			n = 1 + g/4
 		}
+
 		pad := strings.Repeat(" ", n)
 		var out []seg
+
 		for i, it := range its {
 			if i > 0 {
 				sep := "|"
 				if it.title == "" { // same section as the previous one
 					sep = "·"
 				}
+
 				out = append(out, seg{s: pad + sep + pad})
 			}
+
 			out = append(out, segOf(it)...)
 		}
+
 		return [][]seg{out}
 	}
+
 	var out [][]seg
+
 	for _, it := range its {
 		out = append(out, segOf(it))
 	}
+
 	return out
 }
 
@@ -502,9 +541,11 @@ func (ov *overlay) makeFont() {
 	if ov.hfont != 0 {
 		procDeleteObject.Call(ov.hfont)
 	}
+
 	if ov.hfontBold != 0 {
 		procDeleteObject.Call(ov.hfontBold)
 	}
+
 	face, _ := syscall.UTF16PtrFromString("Consolas")
 	h := uintptr(-int32(fontPx[ov.cfg.FontSize]))
 	fh, _, _ := procCreateFontW.Call(
@@ -526,6 +567,7 @@ func (ov *overlay) step() int32 {
 func (ov *overlay) textExtent(lines [][]seg) (int32, int32) {
 	hdc, _, _ := procGetDC.Call(ov.hwnd)
 	var sz sizeStruct
+
 	maxW := int32(0)
 	h := int32(0)
 	for _, l := range lines {
@@ -535,20 +577,25 @@ func (ov *overlay) textExtent(lines [][]seg) (int32, int32) {
 			if g.bold {
 				f = ov.hfontBold
 			}
+
 			old, _, _ := procSelectObject.Call(hdc, f)
 			w16, _ := syscall.UTF16FromString(g.s)
 			procGetTextExtentPoint.Call(hdc, uintptr(unsafe.Pointer(&w16[0])), uintptr(len(w16)-1), uintptr(unsafe.Pointer(&sz)))
 			procSelectObject.Call(hdc, old)
+
 			w += sz.Cx
 			if sz.Cy > h {
 				h = sz.Cy
 			}
 		}
+
 		if w > maxW {
 			maxW = w
 		}
 	}
+
 	procReleaseDC.Call(ov.hwnd, hdc)
+
 	return maxW, h
 }
 
@@ -563,12 +610,14 @@ var monitorEnumProc = syscall.NewCallback(func(hmon, _, _, _ uintptr) uintptr {
 	if r1, _, _ := procGetMonitorInfoW.Call(hmon, uintptr(unsafe.Pointer(&mi))); r1 != 0 {
 		mons = append(mons, mi)
 	}
+
 	return 1 // TRUE: keep enumerating
 })
 
 func monitors() []monitorInfo {
 	mons = nil
 	procEnumDisplayMonitors.Call(0, 0, monitorEnumProc, 0)
+
 	return mons
 }
 
@@ -578,6 +627,7 @@ func monitorWork(mons []monitorInfo, n int) (rect, bool) {
 	if n < 1 || n > len(mons) {
 		return rect{}, false
 	}
+
 	return mons[n-1].RcWork, true
 }
 
@@ -594,11 +644,13 @@ func (ov *overlay) position() {
 	// Pinned monitor wins; a missing one (unplugged) falls through to the
 	// focused window's monitor, same as Monitor = 0 (Focused).
 	var wa rect
+
 	if ov.cfg.Monitor > 0 {
 		if m, ok := monitorWork(monitors(), ov.cfg.Monitor); ok {
 			wa = m
 		}
 	}
+
 	if wa == (rect{}) {
 		fg := uintptr(windows.GetForegroundWindow())
 		mon, _, _ := procMonitorFromWindow.Call(fg, monitorDefaultToNearest)
@@ -609,6 +661,7 @@ func (ov *overlay) position() {
 			}
 		}
 	}
+
 	if wa == (rect{}) { // primary screen fallback
 		cx, _, _ := procGetSystemMetrics.Call(0)
 		cy, _, _ := procGetSystemMetrics.Call(1)
@@ -617,6 +670,7 @@ func (ov *overlay) position() {
 
 	m := int32(marginPx[ov.cfg.Margin])
 	var x, y int32
+
 	switch ov.cfg.Corner {
 	case 0:
 		x, y = wa.Left+m, wa.Top+m
@@ -627,6 +681,7 @@ func (ov *overlay) position() {
 	default:
 		x, y = wa.Right-m-w, wa.Bottom-m-h
 	}
+
 	// Offsets: extra px from each edge (offLeft/offTop push inwards from
 	// left/top; offRight/offBottom from right/bottom).
 	x += int32(ov.cfg.OffLeft - ov.cfg.OffRight)
@@ -634,6 +689,7 @@ func (ov *overlay) position() {
 
 	// always: margin/corner change x,y without changing the size
 	ov.render(lines, x, y, w, h)
+
 	ov.w, ov.h = w, h
 }
 
@@ -642,18 +698,22 @@ func (ov *overlay) ensureSurface(w, h int32) {
 	if ov.memBmp != 0 && ov.bw == w && ov.bh == h {
 		return
 	}
+
 	if ov.memBmp != 0 {
 		procDeleteObject.Call(ov.memBmp)
 	}
+
 	bi := bitmapInfo{Header: bitmapInfoHeader{
 		BiSize: 40, BiWidth: w, BiHeight: -h, BiPlanes: 1, BiBitCount: 32,
 	}}
 	var bits unsafe.Pointer
+
 	bmp, _, _ := procCreateDIBSection.Call(ov.memDC, uintptr(unsafe.Pointer(&bi)), dibRGBColor,
 		uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if bmp == 0 {
 		return
 	}
+
 	ov.memBmp, ov.bits, ov.bw, ov.bh = bmp, bits, w, h
 	procSelectObject.Call(ov.memDC, bmp)
 }
@@ -676,6 +736,7 @@ func alertRed(gray int) (r, g, b int) {
 		x := min(linSrgb((y-0.2126)/0.7874), 150)
 		return 255, x, x
 	}
+
 	return max(linSrgb(y/0.2126), 150), 0, 0
 }
 
@@ -686,6 +747,7 @@ func srgbLin(v int) float64 {
 	if c <= 0.04045 {
 		return c / 12.92
 	}
+
 	return math.Pow((c+0.055)/1.055, 2.4)
 }
 
@@ -694,6 +756,7 @@ func linSrgb(y float64) int {
 	if y > 0.0031308 {
 		c = 1.055*math.Pow(y, 1/2.4) - 0.055
 	}
+
 	return min(255, max(0, int(c*255+0.5)))
 }
 
@@ -712,12 +775,14 @@ func applyAlpha(px []byte, w, h int32, textA, bgA, gray, outline int, spans []al
 	if gray < 124 {
 		outline = 0
 	}
+
 	iw, ih := int(w), int(h)
 	cov := make([]byte, iw*ih)
 	for i, j := 0, 0; i < len(px); i, j = i+4, j+1 {
 		b, g, r := int(px[i]), int(px[i+1]), int(px[i+2])
 		cov[j] = uint8(max(r, max(g, b)))
 	}
+
 	// dilated coverage: dial[j] = max coverage within (2·outline+1)² of j;
 	// one 3x3 max pass per radius.
 	dial := cov
@@ -731,11 +796,14 @@ func applyAlpha(px []byte, w, h int32, textA, bgA, gray, outline int, spans []al
 						m = max(m, int(dial[dy*iw+dx]))
 					}
 				}
+
 				next[y*iw+x] = uint8(m)
 			}
 		}
+
 		dial = next
 	}
+
 	for y := range ih {
 		for x := range iw {
 			i := (y*iw + x) * 4
@@ -757,6 +825,7 @@ func applyAlpha(px []byte, w, h int32, textA, bgA, gray, outline int, spans []al
 					}
 				}
 			}
+
 			a1 := m * textA / 255
 			px[i] = uint8(m * textA / 255 * tb / 255)
 			px[i+1] = uint8(m * textA / 255 * tg / 255)
@@ -776,9 +845,11 @@ func dynamicGray(lum int, dark *bool) int {
 	case lum < 108:
 		*dark = true // dark background → light text
 	}
+
 	if *dark {
 		return 255 // White
 	}
+
 	return 74 // Grey-black
 }
 
@@ -787,13 +858,16 @@ func (ov *overlay) ensureSample() {
 	if ov.smpDC == 0 {
 		ov.smpDC, _, _ = procCreateCompatDC.Call(0)
 	}
+
 	if ov.smpBmp != 0 {
 		return
 	}
+
 	bi := bitmapInfo{Header: bitmapInfoHeader{
 		BiSize: 40, BiWidth: smpW, BiHeight: -smpH, BiPlanes: 1, BiBitCount: 32,
 	}}
 	var bits unsafe.Pointer
+
 	bmp, _, _ := procCreateDIBSection.Call(ov.smpDC, uintptr(unsafe.Pointer(&bi)), dibRGBColor,
 		uintptr(unsafe.Pointer(&bits)), 0, 0)
 	ov.smpBmp, ov.smpBits = bmp, bits
@@ -814,9 +888,11 @@ func avgLuma(px []byte) int {
 		lum += (int(px[i+2])*299 + int(px[i+1])*587 + int(px[i])*114) / 1000
 		n++
 	}
+
 	if n == 0 {
 		return 0
 	}
+
 	return lum / n
 }
 
@@ -825,23 +901,29 @@ func avgLuma(px []byte) int {
 // unavailable.
 func (ov *overlay) sampleGray(x, y, w, h int32) int {
 	ov.ensureSample()
+
 	hdc, _, _ := procGetDC.Call(0)
 	if hdc == 0 {
 		return ov.cfg.textGray()
 	}
+
 	defer procReleaseDC.Call(0, hdc)
+
 	if ov.smpBmp == 0 {
 		return ov.cfg.textGray()
 	}
+
 	// ponytail: the capture includes the overlay itself (layered window); its
 	// black fill dims the sample by exactly (100-bg)%, so we undo that below;
 	// text pixels are sparse and hysteresis absorbs them — no masking tricks.
 	procStretchBlt.Call(ov.smpDC, 0, 0, smpW, smpH, hdc,
 		uintptr(x), uintptr(y), uintptr(w), uintptr(h), srcCopy)
+
 	avg := avgLuma(unsafe.Slice((*byte)(ov.smpBits), smpW*smpH*4))
 	if bg := ov.cfg.BgOpacity; bg < 90 {
 		avg = avg * 100 / (100 - bg) // undo the fill's dimming; >=90 is an opaque box: dark, white text is fine
 	}
+
 	return dynamicGray(avg, &ov.dynDark)
 }
 
@@ -849,6 +931,7 @@ func (ov *overlay) sampleGray(x, y, w, h int32) int {
 // (moves, resizes and paints in a single call, per-pixel alpha).
 func (ov *overlay) render(lines [][]seg, x, y, w, h int32) {
 	ov.ensureSurface(w, h)
+
 	if ov.memBmp == 0 {
 		return
 	}
@@ -859,6 +942,7 @@ func (ov *overlay) render(lines [][]seg, x, y, w, h int32) {
 
 	brush, _, _ := procCreateSolidBrush.Call(0x00000000)
 	var full rect
+
 	full.Right, full.Bottom = w, h
 	procFillRect.Call(ov.memDC, uintptr(unsafe.Pointer(&full)), brush)
 	procDeleteObject.Call(brush)
@@ -868,28 +952,36 @@ func (ov *overlay) render(lines [][]seg, x, y, w, h int32) {
 	var cy int32
 	var sz sizeStruct
 	var spans []alertSpan
+
 	for _, l := range lines {
 		var cx int32
+
 		for _, g := range l {
 			f := ov.hfont
 			if g.bold {
 				f = ov.hfontBold
 			}
+
 			procSelectObject.Call(ov.memDC, f)
+
 			w16, _ := syscall.UTF16FromString(g.s)
 			procTextOutW.Call(ov.memDC, uintptr(im+cx), uintptr(im+cy),
 				uintptr(unsafe.Pointer(&w16[0])), uintptr(len(w16)-1))
 			procGetTextExtentPoint.Call(ov.memDC, uintptr(unsafe.Pointer(&w16[0])), uintptr(len(w16)-1), uintptr(unsafe.Pointer(&sz)))
+
 			if g.alert {
 				spans = append(spans, alertSpan{
 					x0: im + cx, x1: im + cx + sz.Cx + 1, // +1: antialias bleed
 					y0: im + cy, y1: im + cy + step,
 				})
 			}
+
 			cx += sz.Cx
 		}
+
 		cy += step
 	}
+
 	procSelectObject.Call(ov.memDC, old)
 
 	px := unsafe.Slice((*byte)(ov.bits), int(w)*int(h)*4)
@@ -897,6 +989,7 @@ func (ov *overlay) render(lines [][]seg, x, y, w, h int32) {
 	if ov.cfg.TextColor == "Dynamic" {
 		gray = ov.sampleGray(x, y, w, h)
 	}
+
 	applyAlpha(px, w, h, int(ov.cfg.Opacity), int(ov.cfg.BgOpacity)*255/100, gray, outlinePx[ov.cfg.Outline], spans)
 
 	blend := blendFunction{BlendOp: 1 /*AC_SRC_OVER*/, SourceConstantAlph: 255, AlphaFormat: acSrcAlpha}
@@ -933,6 +1026,7 @@ func loadAppIcon() uintptr {
 			return icon
 		}
 	}
+
 	icon, _, _ := procLoadIconW.Call(0, idiApplication)
 	return icon
 }
@@ -943,16 +1037,19 @@ func (ov *overlay) buildMenu() uintptr {
 	if menu == 0 {
 		return 0
 	}
+
 	add := func(text string, id uintptr) {
 		t, _ := syscall.UTF16PtrFromString(text)
 		procAppendMenuW.Call(menu, 0, id, uintptr(unsafe.Pointer(t)))
 	}
 
 	add("Settings…", menuSettings)
+
 	toggleTxt := "Hide overlay"
 	if !ov.visible {
 		toggleTxt = "Show overlay"
 	}
+
 	add(toggleTxt, menuToggle)
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 
@@ -962,18 +1059,22 @@ func (ov *overlay) buildMenu() uintptr {
 	procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 
 	add("Exit", menuQuit)
+
 	return menu
 }
 
 // trackMenu shows the menu at the cursor and returns the chosen command (0 = dismissed).
 func (ov *overlay) trackMenu(menu uintptr) uintptr {
 	var pt struct{ X, Y int32 }
+
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 	procSetForegroundWindow.Call(ov.hwnd) // trick so the menu closes when clicking outside
+
 	cmd, _, _ := procTrackPopupMenu.Call(
 		menu, tpmRightButton|tpmReturnCmd|tpmNonotify,
 		uintptr(pt.X), uintptr(pt.Y), 0, ov.hwnd, 0)
 	procPostMessageW.Call(ov.hwnd, wmNull, 0, 0)
+
 	return cmd
 }
 
@@ -1037,6 +1138,7 @@ func (ov *overlay) autoHide() {
 			ov.autoHidden = true
 		}
 	}
+
 	ov.applyVisible()
 }
 
@@ -1046,6 +1148,7 @@ func parseHotkey(s string) (mods, vk uint32, err error) {
 	if len(parts) < 2 {
 		return 0, 0, fmt.Errorf("invalid hotkey: %q", s)
 	}
+
 	for i, p := range parts {
 		switch strings.TrimSpace(p) {
 		case "CTRL", "CONTROL":
@@ -1060,12 +1163,15 @@ func parseHotkey(s string) (mods, vk uint32, err error) {
 			if i != len(parts)-1 {
 				return 0, 0, fmt.Errorf("unknown modifier: %q", p)
 			}
+
 			r := []rune(strings.TrimSpace(p))
 			if len(r) != 1 || !unicode.IsLetter(r[0]) && !unicode.IsDigit(r[0]) {
 				return 0, 0, fmt.Errorf("invalid key: %q", p)
 			}
+
 			vk = uint32(r[0]) // letters/digits: VK == ASCII
 		}
 	}
+
 	return mods, vk, nil
 }
