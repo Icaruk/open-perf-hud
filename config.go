@@ -31,7 +31,8 @@ type Config struct {
 	RefreshMs   uint32  `json:"refreshMs"` // overlay refresh rate
 	Hotkey      string  `json:"hotkey"`    // "CTRL+SHIFT+O"
 
-	HideWhenIdle   bool     `json:"hideWhenIdle"`   // hide while the focused app draws no frames
+	HideWhenIdle   bool     `json:"hideWhenIdle"`   // auto-hide on/off
+	HideBelowFPS   int      `json:"hideBelowFps"`   // hide while the focused app draws fewer FPS than this
 	HideExclusions []string `json:"hideExclusions"` // exe names (no ".exe") the overlay never shows on
 	TempWarn       int      `json:"tempWarn"`       // GPU temperature (°C) the temp value turns red at
 }
@@ -39,6 +40,11 @@ type Config struct {
 // Temperature warning range and default; n/a never alerts.
 const (
 	tempMin, tempMax, tempWarnDefault = 30, 120, 85
+)
+
+// Auto-hide FPS threshold range and default.
+const (
+	hideFPSMin, hideFPSMax, hideFPSDefault = 1, 400, 15
 )
 
 // Metrics: per-metric toggles (tray menu ▸ Metrics).
@@ -169,8 +175,8 @@ func (c *Config) textGray() int {
 
 var defaultCfg = Config{Corner: 0, Margin: "none", Opacity: 180, FontSize: "sm", Orientation: "horizontal",
 	RefreshMs: 500, Hotkey: "CTRL+SHIFT+O", BgOpacity: 0, InnerMargin: "none", Spacing: "xs", TextColor: "Dynamic", Outline: "none", TempWarn: tempWarnDefault,
-	HideWhenIdle: true,
-	Metrics:      Metrics{Name: false, FPS: true, CPUPct: true, GPUPct: true, GPUTemp: true, VRAMPct: true, VRAMGB: false, RAMPct: true, RAMGB: false}}
+	HideWhenIdle: true, HideBelowFPS: hideFPSDefault,
+	Metrics: Metrics{Name: false, FPS: true, CPUPct: true, GPUPct: true, GPUTemp: true, VRAMPct: true, VRAMGB: false, RAMPct: true, RAMGB: false}}
 
 func configPath() string {
 	exe, err := os.Executable()
@@ -232,6 +238,7 @@ func (c *Config) normalize() {
 	}
 
 	c.TempWarn = clampTemp(c.TempWarn)
+	c.HideBelowFPS = clampHideFPS(c.HideBelowFPS)
 	c.HideExclusions = parseExclusions(strings.Join(c.HideExclusions, ";"))
 }
 
@@ -268,6 +275,11 @@ func parseExclusions(s string) []string {
 // clampTemp keeps a hand-edited warning inside 30-120 °C.
 func clampTemp(n int) int {
 	return min(max(n, tempMin), tempMax)
+}
+
+// clampHideFPS keeps a hand-edited auto-hide threshold inside 1-400 FPS.
+func clampHideFPS(n int) int {
+	return min(max(n, hideFPSMin), hideFPSMax)
 }
 
 // excludes: is proc (exe name without .exe) in the hide-when-idle exclusion

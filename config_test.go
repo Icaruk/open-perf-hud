@@ -104,6 +104,17 @@ func TestNormalize(t *testing.T) {
 	if defaultCfg.TempWarn != 85 {
 		t.Errorf("default tempWarn = %d, want 85", defaultCfg.TempWarn)
 	}
+
+	// the auto-hide threshold stays inside 1-400 FPS
+	for _, c := range []struct{ in, want int }{{0, 1}, {-3, 1}, {15, 15}, {401, 400}} {
+		if got := clampHideFPS(c.in); got != c.want {
+			t.Errorf("clampHideFPS(%d) = %d, want %d", c.in, got, c.want)
+		}
+	}
+
+	if defaultCfg.HideBelowFPS != 15 {
+		t.Errorf("default hideBelowFps = %d, want 15", defaultCfg.HideBelowFPS)
+	}
 }
 
 // parseExclusions: "; "-separated names, trimmed, ".exe" stripped (any case),

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.7.0] - 2026-12-22
+
+### Changed
+
+- Set the frame rate below which Auto-hide hides the overlay (1–400, 15 by default): it now hides while the focused app draws fewer frames per second than that number. Unchecking Auto-hide still keeps the overlay always visible
+
 ## [1.6.0] - 2026-12-08
 
 ### Changed
@@ -85,6 +91,7 @@ _First release: single 4 MB exe, no installer, no dependencies. Windows 10/11 x6
 - Add an always-on-top, click-through overlay with per-pixel alpha showing FPS of the focused app (from ETW present events, no injected DLL), CPU %, RAM, GPU %, VRAM and GPU temperature
 - Add tray menu, `CTRL+SHIFT+O` hotkey, single instance, and settings saved to `config.json` next to the exe
 
+[1.7.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.7.0
 [1.6.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.5.0
 [1.4.1]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.4.1

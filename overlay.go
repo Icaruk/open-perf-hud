@@ -248,7 +248,7 @@ type overlay struct {
 	smpBits unsafe.Pointer
 	dynDark bool // current background is considered dark (Dynamic hysteresis)
 
-	autoHidden bool          // hideWhenIdle: suppressed while nothing draws
+	autoHidden bool          // hideWhenIdle: suppressed while drawing under the FPS threshold
 	idle       time.Duration // time without frames (hysteresis)
 }
 
@@ -1111,9 +1111,10 @@ func (ov *overlay) applyVisible() {
 }
 
 // autoHide: with hideWhenIdle, suppress the overlay while the focused app
-// draws no frames (desktop, browsers) and bring it back with the first one;
-// excluded processes (hideExclusions) never show it at all, checkbox or
-// not. Without an FPS source (ETW refused) it never hides — a permanently
+// draws fewer frames per second than hideBelowFps (the desktop and browsers
+// draw none) and bring it back above it; excluded processes (hideExclusions)
+// never show it at all, checkbox or not. Without an FPS source (ETW refused)
+// it never hides — a permanently
 // hidden overlay reads as a broken app — and while the Settings dialog
 // itself has the focus it stays visible (it is the live preview; merely
 // open in the background is not enough, or the option looks like it does
@@ -1130,7 +1131,7 @@ func (ov *overlay) autoHide() {
 		ov.idle, ov.autoHidden = 0, false
 	case settingsInst != nil && uintptr(windows.GetForegroundWindow()) == settingsInst.hwnd:
 		ov.idle, ov.autoHidden = 0, false
-	case ov.snap.ProcName != "" && ov.snap.FPS > 0:
+	case ov.snap.ProcName != "" && ov.snap.FPS >= ov.cfg.HideBelowFPS:
 		ov.idle, ov.autoHidden = 0, false
 	default:
 		ov.idle += time.Duration(ov.cfg.RefreshMs) * time.Millisecond

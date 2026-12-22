@@ -60,9 +60,10 @@ const (
 	idCheck = 300 // + index in metricLabels
 	idClose = 400
 
-	idHide = 500 // hide-when-idle checkbox
+	idHide = 500 // auto-hide checkbox
 	idList = 501 // exclusion check-list (flat tree view)
 	idTemp = 502 // temperature warning edit
+	idFps  = 503 // auto-hide FPS threshold edit
 
 	// Exclusion list: a SysTreeView32 with TVS_CHECKBOXES — Windows' own
 	// check list, themed boxes included, nothing drawn by us.
@@ -192,7 +193,8 @@ type settingsDlg struct {
 	edits  []uintptr // len(offLabels)
 	checks []uintptr // len(metricLabels)
 
-	hideChk  uintptr    // hide-when-idle checkbox
+	hideChk  uintptr    // auto-hide checkbox
+	hideEd   uintptr    // auto-hide FPS threshold edit
 	exclList uintptr    // open apps, check-list; checked = excluded
 	addApps  []appEntry // what the list offers (label → name), in item order
 	built    bool       // false while the list is being populated (ignore its notifications)
@@ -377,7 +379,14 @@ func (d *settingsDlg) command(wParam uintptr) {
 		ov.cfg.HideWhenIdle = chk == bstChecked
 		ov.autoHidden = false // un-hide immediately when re-enabled
 		ov.applyVisible()
+		procEnableWindow.Call(d.hideEd, chk) // the threshold applies only while checked
 		ov.cfgChanged()
+	case code == enChange && id == idFps:
+		// live value is clamped; the text itself is rewritten once editing ends
+		ov.cfg.HideBelowFPS = clampHideFPS(atoiOr0(winText(d.hideEd)))
+		ov.cfgChanged()
+	case code == enKillfocus && id == idFps:
+		setWinText(d.hideEd, strconv.Itoa(ov.cfg.HideBelowFPS))
 	case code == enChange && id == idTemp:
 		// live value is clamped; the text itself is rewritten once editing ends
 		ov.cfg.TempWarn = clampTemp(atoiOr0(winText(d.tempEd)))
@@ -481,9 +490,18 @@ func (d *settingsDlg) buildControls() {
 	group("Visibility", 8, visY, 300, boxH(rowH, 2, ctlH)) // where and when the overlay shows
 	d.comboAt(1, visY+groupPadT, 20, 112, 184)             // Monitor
 
-	d.hideChk = d.ctl("BUTTON", "Hide when nothing is drawing frames", bsAutocheckbox|wsTabStop, 20, visY+groupPadT+rowH, 272, ctlH, idHide)
+	// Auto-hide: the checkbox label flows into the threshold edit, one
+	// sentence: "Hide when drawing less than [ 15 ] FPS".
+	fpsY := visY + groupPadT + rowH
+	d.hideChk = d.ctl("BUTTON", "Hide when drawing less than", bsAutocheckbox|wsTabStop, 20, fpsY, 188, ctlH, idHide)
+	d.hideEd = edit(212, fpsY, 44, idFps)
+	setWinText(d.hideEd, strconv.Itoa(d.ov.cfg.HideBelowFPS))
+	d.ctl("STATIC", "FPS", 0, 260, fpsY+4, 32, 20, 0)
+
 	if d.ov.cfg.HideWhenIdle {
 		procSendMessageW.Call(d.hideChk, bmSetcheck, bstChecked, 0)
+	} else {
+		procEnableWindow.Call(d.hideEd, 0) // no threshold while unchecked
 	}
 
 	appY := visY + boxH(rowH, 2, ctlH) + gap

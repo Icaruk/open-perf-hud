@@ -66,7 +66,7 @@ Everything is in the Settings window (tray icon → **Settings…**), and saved 
 | Item spacing | gap between items, `none` packs them tight |
 | Temperature warning | GPU temperature (°C, 30–120) from which the temperature turns red |
 | Offset left / right / top / bottom | extra pixels from each edge, 0–9999 |
-| Auto-hide | hide the overlay while nothing is drawing frames (desktop, browsers) and bring it back with the first frame; the Exclude processes list marks the apps the overlay never appears on with `[excluded]` |
+| Auto-hide | hide the overlay while the focused app draws fewer frames per second than the threshold you set (1–400, 15 by default; the desktop and browsers draw none) and bring it back above it; the Exclude processes list marks the apps the overlay never appears on with `[excluded]` |
 
 A value over its threshold (CPU/GPU 99 %, RAM/VRAM 95 %, GPU temperature over its warning level) turns red in any text color — the red is tinted to keep good contrast with the chosen color (and with the sampled background under `Dynamic`).
 
@@ -100,6 +100,7 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
   "refreshMs": 500,
   "hotkey": "CTRL+SHIFT+O",
   "hideWhenIdle": true,
+  "hideBelowFps": 15,
   "hideExclusions": [],
   "tempWarn": 85
 }
@@ -120,7 +121,8 @@ Consecutive metrics of the same kind share their label (`GPU 10% · 64 °C | CPU
 - `metrics`: one boolean per metric; VRAM and RAM merge `%` and GB when both are on (`VRAM 35% 8.8/9.8 GB`).
 - `refreshMs`: how often the overlay updates (500 = twice per second).
 - `hotkey`: any combination of `CTRL`/`SHIFT`/`ALT` and a key, e.g. `CTRL+SHIFT+O`; empty disables it.
-- `hideWhenIdle`: hides the overlay about 2 seconds after the focused app stops drawing frames (desktop, browsers) and brings it back with the first frame; it needs the FPS source, so without admin it stays visible.
+- `hideWhenIdle`: hides the overlay about 2 seconds after the focused app draws fewer frames per second than `hideBelowFps` (desktop, browsers draw none) and brings it back above it; it needs the FPS source, so without admin it stays visible.
+- `hideBelowFps`: the frames-per-second threshold `hideWhenIdle` hides below, 1–400 (15 by default).
 - `hideExclusions`: exe names (no `.exe`) the overlay never appears on while focused, e.g. `["code", "steam"]`, whether they draw frames or not; Settings shows your open apps as a check-list (apps closed while excluded keep their entry).
 - `tempWarn`: GPU temperature (°C, 30–120) from which the temperature turns red; 85 by default. `n/a` (no NVIDIA card) never alerts.
 
@@ -151,7 +153,7 @@ Expected on the desktop and in browsers (they don't count as the focused app). I
 Windows doesn't expose it without a kernel driver, and this tool refuses to install one on purpose.
 
 **The overlay disappears on the desktop?**  
-That's Auto-hide in Settings: it hides while nothing is drawing frames and comes back with the first frame of a game or video. Turn it off to keep the overlay always visible.
+That's Auto-hide in Settings: it hides while the focused app draws fewer frames per second than the threshold there (15 by default, and the desktop draws none) and comes back above it. Turn it off to keep the overlay always visible.
 
 ## Known limitations
 
