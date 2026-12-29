@@ -383,6 +383,7 @@ func procName(pid uint32) string {
 	if err != nil {
 		return ""
 	}
+
 	defer windows.CloseHandle(h)
 
 	buf := make([]uint16, 260)
