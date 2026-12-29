@@ -115,7 +115,7 @@ func deleteRunKey() error {
 
 // taskExists: the exit code alone (the output text is localized).
 func taskExists() bool {
-	return exec.Command("schtasks", "/Query", "/tn", taskName).Run() == nil
+	return runSchtasks("/Query", "/tn", taskName) == nil
 }
 
 // deleteTask removes the logon task. A task registered by an elevated
@@ -127,7 +127,7 @@ func deleteTask() error {
 		return nil
 	}
 
-	if err := exec.Command("schtasks", "/Delete", "/tn", taskName, "/f").Run(); err == nil {
+	if err := runSchtasks("/Delete", "/tn", taskName, "/f"); err == nil {
 		return nil
 	}
 
@@ -156,7 +156,17 @@ func createTask() error {
 
 	defer os.Remove(path)
 
-	return exec.Command("schtasks", "/Create", "/tn", taskName, "/xml", path, "/f").Run()
+	return runSchtasks("/Create", "/tn", taskName, "/xml", path, "/f")
+}
+
+// runSchtasks runs schtasks with no console window: it is a console app,
+// and a -H windowsgui parent would otherwise flash one on screen (and
+// stall the Settings dialog while that terminal cold-starts).
+func runSchtasks(args ...string) error {
+	c := exec.Command("schtasks", args...)
+	c.SysProcAttr = &windows.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+
+	return c.Run()
 }
 
 // buildTaskXML: a logon trigger for this user, an interactive token (the
