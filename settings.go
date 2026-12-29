@@ -64,6 +64,7 @@ const (
 	idList = 501 // exclusion check-list (flat tree view)
 	idTemp = 502 // temperature warning edit
 	idFps  = 503 // auto-hide FPS threshold edit
+	idStrt = 504 // run at startup checkbox
 
 	// Exclusion list: a SysTreeView32 with TVS_CHECKBOXES — Windows' own
 	// check list, themed boxes included, nothing drawn by us.
@@ -199,6 +200,7 @@ type settingsDlg struct {
 	addApps  []appEntry // what the list offers (label → name), in item order
 	built    bool       // false while the list is being populated (ignore its notifications)
 	tempEd   uintptr    // temperature warning edit
+	strtChk  uintptr    // run at startup checkbox
 }
 
 // tvItem / tvInsert / nmHdr: TVITEMW / TVINSERTSTRUCTW / NMHDR, exact x64
@@ -260,8 +262,8 @@ func openSettings(ov *overlay) {
 		settingsRegistered = true
 	}
 
-	// client 640x695 (bottom = Close's bottom + groupPadB, see buildControls)
-	rc := rect{Right: 640, Bottom: 695}
+	// client 640x745 (bottom = Close's bottom + 4, see buildControls)
+	rc := rect{Right: 640, Bottom: 745}
 	procAdjustWindowRect.Call(uintptr(unsafe.Pointer(&rc)), wsOverlappedWindow, 0)
 
 	title, _ := syscall.UTF16PtrFromString("Open Perf HUD v" + version + " — Settings")
@@ -393,6 +395,13 @@ func (d *settingsDlg) command(wParam uintptr) {
 		ov.cfgChanged()
 	case code == enKillfocus && id == idTemp:
 		setWinText(d.tempEd, strconv.Itoa(ov.cfg.TempWarn))
+	case code == bnClicked && id == idStrt:
+		chk, _, _ := procSendMessageW.Call(d.strtChk, bmGetcheck, 0, 0)
+		if err := setStartup(chk == bstChecked); err != nil {
+			// the OS entry didn't change: put the box back and say why
+			procSendMessageW.Call(d.strtChk, bmSetcheck, chk^1, 0)
+			startupErr(err)
+		}
 	case code == bnClicked && id == idClose:
 		procDestroyWindow.Call(d.hwnd)
 	}
@@ -554,8 +563,18 @@ func (d *settingsDlg) buildControls() {
 		d.comboAt(idx, spcY+groupPadT+rowH*int32(r), 344, 436, 184)
 	}
 
+	// Run at startup: a checkbox over the OS's own autostart entry. The OS
+	// entry is the state, so there is no config.json field to keep in sync.
+	sty := spcY + boxH(rowH, 3, ctlH) + gap
+	group("Startup", 332, sty, 300, boxH(0, 1, ctlH))
+
+	d.strtChk = d.ctl("BUTTON", "Run at startup", bsAutocheckbox|wsTabStop, 344, sty+groupPadT, 276, ctlH, idStrt)
+	if startupEnabled() {
+		procSendMessageW.Call(d.strtChk, bmSetcheck, bstChecked, 0)
+	}
+
 	// Full width: Offsets, Metrics, Close
-	offY := max(tmpY+boxH(0, 1, 26), spcY+boxH(rowH, 3, ctlH)) + gap
+	offY := max(tmpY+boxH(0, 1, 26), sty+boxH(0, 1, ctlH)) + gap
 	group("Offsets (px)", 8, offY, 624, boxH(0, 1, 26))
 
 	ptrs := offPtrs(&d.ov.cfg)

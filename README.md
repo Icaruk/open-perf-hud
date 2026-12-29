@@ -47,7 +47,7 @@ One `.exe`, nothing else to install.
 
 ## Settings
 
-Everything is in the Settings window (tray icon → **Settings…**), and saved to `config.json` next to the exe:
+Everything is in the Settings window (tray icon → **Settings…**), and saved to `config.json` next to the exe. The one exception is **Run at startup**: Windows itself holds that state (a startup registry entry, or a logon task with admin rights when the overlay runs elevated), not the file.
 
 <img width="350" alt="Settings" src="docs/settings.png" />
 
@@ -67,6 +67,7 @@ Everything is in the Settings window (tray icon → **Settings…**), and saved 
 | Temperature warning | GPU temperature (°C, 30–120) from which the temperature turns red |
 | Offset left / right / top / bottom | extra pixels from each edge, 0–9999 |
 | Auto-hide | hide the overlay while the focused app draws fewer frames per second than the threshold you set (1–400, 15 by default; the desktop and browsers draw none) and bring it back above it; the Exclude processes list marks the apps the overlay never appears on with `[excluded]` |
+| Run at startup | launch the overlay when you log in to Windows: a startup registry entry normally, or a logon task with admin rights when the overlay runs elevated (those machines need admin for the FPS counter, and the task is what avoids a UAC prompt at every login) |
 
 A value over its threshold (CPU/GPU 99 %, RAM/VRAM 95 %, GPU temperature over its warning level) turns red in any text color — the red is tinted to keep good contrast with the chosen color (and with the sampled background under `Dynamic`).
 

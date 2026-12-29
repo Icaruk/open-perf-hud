@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const version = "1.7.0"
+const version = "1.8.0"
 
 func usage() {
 	fmt.Print(`Open Perf HUD ` + version + ` — FPS/CPU/GPU/RAM overlay
@@ -30,15 +30,8 @@ Config: config.json next to the exe, or the system tray menu.
 // (--settings). Returns false if the user cancels.
 func elevate(args string) bool {
 	exe, _ := os.Executable()
-	verb, _ := windows.UTF16PtrFromString("runas")
-	file, _ := windows.UTF16PtrFromString(exe)
-	var params *uint16
 
-	if args != "" {
-		params, _ = windows.UTF16PtrFromString(args)
-	}
-
-	return windows.ShellExecute(0, verb, file, params, nil, 1 /*SW_SHOWNORMAL*/) == nil
+	return runElevated(exe, args) == nil
 }
 
 func main() {

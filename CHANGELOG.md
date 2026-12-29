@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.0] - 2026-12-29
+
+### Added
+
+- Add Run at startup in Settings: the overlay comes back by itself when you log in to Windows, without asking for administrator permission each time
+
 ## [1.7.0] - 2026-12-22
 
 ### Changed
@@ -91,6 +97,7 @@ _First release: single 4 MB exe, no installer, no dependencies. Windows 10/11 x6
 - Add an always-on-top, click-through overlay with per-pixel alpha showing FPS of the focused app (from ETW present events, no injected DLL), CPU %, RAM, GPU %, VRAM and GPU temperature
 - Add tray menu, `CTRL+SHIFT+O` hotkey, single instance, and settings saved to `config.json` next to the exe
 
+[1.8.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.8.0
 [1.7.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.7.0
 [1.6.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.6.0
 [1.5.0]: https://github.com/Icaruk/open-perf-hud/releases/tag/v1.5.0
